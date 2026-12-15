@@ -11,7 +11,10 @@ import {
 } from "@/lib/queries/use-focus";
 import { useSettings } from "@/lib/queries/use-settings";
 import { useTasks } from "@/lib/queries/use-tasks";
-import type { ActiveTimer, FocusKind } from "@/types/database";
+import type { ActiveTimer, FocusKind, FocusSession, Task } from "@/types/database";
+
+const EMPTY_SESSIONS: FocusSession[] = [];
+const EMPTY_TASKS: Task[] = [];
 
 export function computeRemainingSeconds(
   timer: Pick<
@@ -65,8 +68,10 @@ function playGentleChime() {
 export function useTimer() {
   const { data: activeTimer } = useActiveTimer();
   const { data: settings } = useSettings();
-  const { data: sessions = [] } = useFocusSessions();
-  const { data: tasks = [] } = useTasks();
+  const sessionsQuery = useFocusSessions();
+  const tasksQuery = useTasks();
+  const sessions = sessionsQuery.data ?? EMPTY_SESSIONS;
+  const tasks = tasksQuery.data ?? EMPTY_TASKS;
 
   const upsertTimer = useUpsertActiveTimer();
   const clearTimer = useClearActiveTimer();

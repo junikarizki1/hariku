@@ -8,7 +8,6 @@ import {
   endOfMonth,
   endOfWeek,
   format,
-  isSameDay,
   isSameMonth,
   startOfMonth,
   startOfWeek,
@@ -197,6 +196,7 @@ export default function SchedulePage() {
   };
 
   const today = new Date();
+  const todayKey = getLocalDateKey(today, timezone);
   const weekdayHeaders =
     weekStartsOn === 1
       ? ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"]
@@ -296,7 +296,7 @@ export default function SchedulePage() {
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-semibold">
                       {format(day, "EEEE, d MMMM", { locale: idLocale })}
-                      {isSameDay(day, today) && (
+                      {key === todayKey && (
                         <Badge variant="default" className="ml-2 text-[10px]">
                           Hari ini
                         </Badge>
@@ -418,7 +418,7 @@ export default function SchedulePage() {
               const key = getLocalDateKey(day, timezone);
               const dayOccs = occurrencesByDate.get(key) ?? [];
               const dayTasks = tasksByDate.get(key) ?? [];
-              const isToday = isSameDay(day, today);
+              const isToday = key === todayKey;
               const inMonth = viewMode === "week" || isSameMonth(day, cursorDate);
 
               return (

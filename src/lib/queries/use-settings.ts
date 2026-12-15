@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useTheme } from "next-themes";
+import { useTheme } from "@/components/providers/theme-provider";
 import { toast } from "sonner";
 import { createClient } from "@/lib/supabase/client";
 import { syncWrite } from "./mutate";

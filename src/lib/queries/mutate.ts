@@ -10,7 +10,7 @@ export interface SyncWriteParams {
 }
 
 function isNetworkFailure(err: unknown): boolean {
-  if (typeof navigator !== "undefined" && !navigator.onLine) return true;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
   if (err instanceof TypeError) return true;
   if (err instanceof Error && /failed to fetch|networkerror|load failed/i.test(err.message)) {
     return true;
@@ -52,7 +52,7 @@ export async function syncWrite(params: SyncWriteParams): Promise<void> {
 
   const normalizedParams: SyncWriteParams = { ...params, payload, match };
 
-  if (typeof navigator !== "undefined" && !navigator.onLine) {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
     await enqueueOfflineMutation(normalizedParams);
     return;
   }

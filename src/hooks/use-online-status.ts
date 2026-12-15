@@ -9,33 +9,47 @@ import {
 
 export type SyncState = "offline" | "syncing" | "synced";
 
+function subscribeOnline(cb: () => void) {
+  window.addEventListener("online", cb);
+  window.addEventListener("offline", cb);
+  return () => {
+    window.removeEventListener("online", cb);
+    window.removeEventListener("offline", cb);
+  };
+}
+
+function getOnlineSnapshot(): boolean {
+  return typeof navigator !== "undefined" && typeof navigator.onLine === "boolean"
+    ? navigator.onLine
+    : true;
+}
+
 export function useOnlineStatus() {
-  const [isOnline, setIsOnline] = React.useState<boolean>(() =>
-    typeof navigator !== "undefined" ? navigator.onLine : true,
+  const isOnline = React.useSyncExternalStore(
+    subscribeOnline,
+    getOnlineSnapshot,
+    () => true,
   );
   const [pendingCount, setPendingCount] = React.useState<number>(0);
   const [flushing, setFlushing] = React.useState<boolean>(false);
 
   React.useEffect(() => {
-    const updateOnline = () => setIsOnline(navigator.onLine);
+    let mounted = true;
     const updateQueue = async () => {
       const items = await getOfflineQueue();
+      if (!mounted) return;
       setPendingCount(items.length);
       setFlushing(isQueueFlushing());
     };
 
-    updateOnline();
     void updateQueue();
 
-    window.addEventListener("online", updateOnline);
-    window.addEventListener("offline", updateOnline);
     const unsub = subscribeOfflineQueue(() => {
       void updateQueue();
     });
 
     return () => {
-      window.removeEventListener("online", updateOnline);
-      window.removeEventListener("offline", updateOnline);
+      mounted = false;
       unsub();
     };
   }, []);

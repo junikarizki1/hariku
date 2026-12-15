@@ -7,6 +7,7 @@ import { useTasks } from "@/lib/queries/use-tasks";
 import { useSettings } from "@/lib/queries/use-settings";
 import { expandEventOccurrences } from "@/lib/recurrence";
 import { formatTimeDisplay } from "@/lib/time";
+import type { CalendarEvent, Task } from "@/types/database";
 
 interface ActiveReminder {
   key: string;
@@ -14,10 +15,30 @@ interface ActiveReminder {
   subtitle: string;
 }
 
+const EMPTY_EVENTS: CalendarEvent[] = [];
+const EMPTY_TASKS: Task[] = [];
+
+function areRemindersEqual(a: ActiveReminder[], b: ActiveReminder[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (
+      a[i].key !== b[i].key ||
+      a[i].title !== b[i].title ||
+      a[i].subtitle !== b[i].subtitle
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function InAppReminderBanner() {
-  const { data: events = [] } = useEvents();
-  const { data: tasks = [] } = useTasks();
+  const eventsQuery = useEvents();
+  const tasksQuery = useTasks();
   const { data: settings } = useSettings();
+  const events = eventsQuery.data ?? EMPTY_EVENTS;
+  const tasks = tasksQuery.data ?? EMPTY_TASKS;
+
   const [dismissed, setDismissed] = React.useState<Set<string>>(() => new Set());
   const [reminders, setReminders] = React.useState<ActiveReminder[]>([]);
 
@@ -55,8 +76,14 @@ export function InAppReminderBanner() {
       }
 
       for (const task of tasks) {
-        if (task.status === "done" || !task.due_at || task.reminder_offsets.length === 0)
+        if (
+          task.status === "done" ||
+          !task.due_at ||
+          !task.reminder_offsets ||
+          task.reminder_offsets.length === 0
+        ) {
           continue;
+        }
         const dueMs = new Date(task.due_at).getTime();
         for (const offset of task.reminder_offsets) {
           const triggerMs = dueMs - offset * 60 * 1000;
@@ -73,7 +100,8 @@ export function InAppReminderBanner() {
         }
       }
 
-      setReminders(dueSoon.slice(0, 2));
+      const next = dueSoon.slice(0, 2);
+      setReminders((prev) => (areRemindersEqual(prev, next) ? prev : next));
     };
 
     check();
