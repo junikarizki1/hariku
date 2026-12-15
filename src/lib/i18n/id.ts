@@ -1,0 +1,48 @@
+export const idDict = {
+  appName: "Hariku",
+  tagline: "Produktivitas pribadi dalam satu tempat",
+  nav: {
+    today: "Hari Ini",
+    tasks: "Tugas",
+    schedule: "Jadwal",
+    notes: "Catatan",
+    habits: "Kebiasaan",
+    focus: "Fokus",
+    settings: "Pengaturan",
+  },
+  actions: {
+    add: "Tambah",
+    quickAdd: "Tambah Cepat",
+    save: "Simpan",
+    cancel: "Batal",
+    delete: "Hapus",
+    edit: "Ubah",
+    undo: "Batalkan",
+    search: "Cari...",
+    signIn: "Masuk",
+    signUp: "Daftar",
+    signOut: "Keluar",
+  },
+  sync: {
+    offline: "Offline",
+    syncing: "Menyinkronkan...",
+    synced: "Tersinkron",
+  },
+  theme: {
+    label: "Tema",
+    light: "Terang",
+    dark: "Gelap",
+    system: "Otomatis (ikuti perangkat)",
+  },
+  priorities: {
+    1: "P1 • Penting & Mendesak",
+    2: "P2 • Penting, Tidak Mendesak",
+    3: "P3 • Mendesak, Kurang Penting",
+    4: "P4 • Lainnya",
+  },
+  taskStatuses: {
+    todo: "Belum",
+    doing: "Dikerjakan",
+    done: "Selesai",
+  },
+} as const;

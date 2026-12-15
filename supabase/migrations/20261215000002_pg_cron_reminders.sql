@@ -1,0 +1,21 @@
+-- Opsional: Jadwalkan Edge Function `send-reminders` tiap menit menggunakan pg_cron + pg_net.
+-- Jalankan ini di Supabase SQL Editor setelah deploy Edge Function `send-reminders`
+-- dan mengganti <PROJECT_REF> serta <SERVICE_ROLE_KEY> (atau simpan di Supabase Vault).
+
+-- create extension if not exists pg_cron;
+-- create extension if not exists pg_net;
+
+-- select cron.schedule(
+--   'hariku-send-reminders-every-minute',
+--   '* * * * *',
+--   $$
+--   select net.http_post(
+--     url := 'https://<PROJECT_REF>.supabase.co/functions/v1/send-reminders',
+--     headers := jsonb_build_object(
+--       'Content-Type', 'application/json',
+--       'Authorization', 'Bearer <SERVICE_ROLE_KEY>'
+--     ),
+--     body := '{}'::jsonb
+--   );
+--   $$
+-- );
