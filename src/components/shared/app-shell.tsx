@@ -45,8 +45,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [collapsed, setCollapsed] = React.useState(false);
   const { data: areas = [] } = useAreas();
   useSettings(); // Sinkronkan pengaturan & tema dari Supabase
-  const { selectedAreaId, setSelectedAreaId, openQuickAdd, setCommandOpen } =
-    useAppState();
+  const {
+    selectedAreaId,
+    setSelectedAreaId,
+    quickAddOpen,
+    openQuickAdd,
+    commandOpen,
+    setCommandOpen,
+  } = useAppState();
 
   // Pintasan keyboard global: Ctrl/Cmd+K, Q, dan G -> H/T/J/C/K/F
   React.useEffect(() => {
@@ -66,11 +72,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setCommandOpen(true);
+        setCommandOpen(!commandOpen);
         return;
       }
 
-      if (e.metaKey || e.ctrlKey || e.altKey || isInputFocused(e.target)) {
+      if (
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        isInputFocused(e.target) ||
+        quickAddOpen ||
+        commandOpen ||
+        Boolean(document.querySelector('[role="dialog"]'))
+      ) {
         return;
       }
 
@@ -107,7 +121,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [openQuickAdd, router, setCommandOpen]);
+  }, [openQuickAdd, router, setCommandOpen, quickAddOpen, commandOpen]);
 
   const isActive = (href: string) =>
     href === "/" ? pathname === "/" : pathname.startsWith(href);

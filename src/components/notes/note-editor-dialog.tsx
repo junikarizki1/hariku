@@ -67,12 +67,28 @@ function NoteEditorBody({
     areaId !== (note.area_id ?? "") ||
     JSON.stringify(tags) !== JSON.stringify(note.tags);
 
-  // Autosave dengan debounce 500ms
+  const mutateNoteRef = React.useRef(updateNote.mutate);
+  React.useEffect(() => {
+    mutateNoteRef.current = updateNote.mutate;
+  }, [updateNote.mutate]);
+
+  const flushIfDirty = React.useCallback(() => {
+    if (!isDirty) return;
+    mutateNoteRef.current({
+      id: note.id,
+      title: title.trim() || null,
+      body,
+      area_id: areaId || null,
+      tags,
+    });
+  }, [isDirty, note.id, title, body, areaId, tags]);
+
+  // Autosave dengan debounce 500ms (tanpa bergantung pada objek updateNote yang berubah-ubah)
   React.useEffect(() => {
     if (!isDirty) return;
 
     const timer = window.setTimeout(() => {
-      updateNote.mutate({
+      mutateNoteRef.current({
         id: note.id,
         title: title.trim() || null,
         body,
@@ -82,7 +98,18 @@ function NoteEditorBody({
     }, 500);
 
     return () => window.clearTimeout(timer);
-  }, [isDirty, title, body, areaId, tags, note.id, updateNote]);
+  }, [isDirty, title, body, areaId, tags, note.id]);
+
+  // Pastikan perubahan terakhir tersimpan saat dialog ditutup/unmount
+  const latestFlushRef = React.useRef(flushIfDirty);
+  React.useEffect(() => {
+    latestFlushRef.current = flushIfDirty;
+  }, [flushIfDirty]);
+  React.useEffect(() => {
+    return () => {
+      latestFlushRef.current();
+    };
+  }, []);
 
   const linkedTaskIds = new Set(
     links.filter((l) => l.note_id === note.id).map((l) => l.task_id),

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { createClient } from "@/lib/supabase/client";
 import { syncWrite } from "./mutate";
 import { useAuth } from "@/hooks/use-auth";
@@ -10,13 +11,34 @@ import type { ActiveTimer, FocusKind, FocusSession } from "@/types/database";
 export const FOCUS_SESSIONS_QUERY_KEY = ["focus_sessions"] as const;
 export const ACTIVE_TIMER_QUERY_KEY = ["active_timer"] as const;
 
+export function getFocusSessionsQueryKey(userId: string) {
+  return ["focus_sessions", userId] as const;
+}
+
+export function getActiveTimerQueryKey(userId: string) {
+  return ["active_timer", userId] as const;
+}
+
+function shouldInvalidateRemote(isCloudMode: boolean): boolean {
+  return (
+    isCloudMode &&
+    (typeof navigator === "undefined" || navigator.onLine)
+  );
+}
+
 export function useFocusSessions() {
-  const { user } = useAuth();
+  const { user, userId, loading, isCloudMode } = useAuth();
+  const queryClient = useQueryClient();
+  const queryKey = getFocusSessionsQueryKey(userId);
+
   return useQuery({
-    queryKey: FOCUS_SESSIONS_QUERY_KEY,
+    queryKey,
+    enabled: !loading,
     queryFn: async (): Promise<FocusSession[]> => {
       const supabase = createClient();
-      if (!supabase || !user) return [];
+      if (!isCloudMode || !supabase || !user) {
+        return queryClient.getQueryData<FocusSession[]>(queryKey) ?? [];
+      }
       const { data, error } = await supabase
         .from("focus_sessions")
         .select("*")
@@ -28,12 +50,18 @@ export function useFocusSessions() {
 }
 
 export function useActiveTimer() {
-  const { user } = useAuth();
+  const { user, userId, loading, isCloudMode } = useAuth();
+  const queryClient = useQueryClient();
+  const queryKey = getActiveTimerQueryKey(userId);
+
   return useQuery({
-    queryKey: ACTIVE_TIMER_QUERY_KEY,
+    queryKey,
+    enabled: !loading,
     queryFn: async (): Promise<ActiveTimer | null> => {
       const supabase = createClient();
-      if (!supabase || !user) return null;
+      if (!isCloudMode || !supabase || !user) {
+        return queryClient.getQueryData<ActiveTimer | null>(queryKey) ?? null;
+      }
       const { data, error } = await supabase
         .from("active_timer")
         .select("*")
@@ -47,7 +75,8 @@ export function useActiveTimer() {
 
 export function useUpsertActiveTimer() {
   const queryClient = useQueryClient();
-  const { userId } = useAuth();
+  const { userId, isCloudMode } = useAuth();
+  const queryKey = getActiveTimerQueryKey(userId);
 
   return useMutation({
     mutationFn: async (timer: Omit<ActiveTimer, "user_id">) => {
@@ -61,30 +90,32 @@ export function useUpsertActiveTimer() {
       return full;
     },
     onMutate: async (timer) => {
-      await queryClient.cancelQueries({ queryKey: ACTIVE_TIMER_QUERY_KEY });
-      const prev = queryClient.getQueryData<ActiveTimer | null>(
-        ACTIVE_TIMER_QUERY_KEY,
-      );
-      queryClient.setQueryData<ActiveTimer | null>(ACTIVE_TIMER_QUERY_KEY, {
+      await queryClient.cancelQueries({ queryKey });
+      const prev = queryClient.getQueryData<ActiveTimer | null>(queryKey);
+      queryClient.setQueryData<ActiveTimer | null>(queryKey, {
         user_id: userId,
         ...timer,
       });
       return { prev };
     },
-    onError: (_err, _vars, ctx) => {
+    onError: (err, _vars, ctx) => {
       if (ctx?.prev !== undefined) {
-        queryClient.setQueryData(ACTIVE_TIMER_QUERY_KEY, ctx.prev);
+        queryClient.setQueryData(queryKey, ctx.prev);
       }
+      toast.error(err instanceof Error ? err.message : "Gagal memperbarui timer");
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ACTIVE_TIMER_QUERY_KEY });
+      if (shouldInvalidateRemote(isCloudMode)) {
+        queryClient.invalidateQueries({ queryKey });
+      }
     },
   });
 }
 
 export function useClearActiveTimer() {
   const queryClient = useQueryClient();
-  const { userId } = useAuth();
+  const { userId, isCloudMode } = useAuth();
+  const queryKey = getActiveTimerQueryKey(userId);
 
   return useMutation({
     mutationFn: async () => {
@@ -96,39 +127,45 @@ export function useClearActiveTimer() {
       });
     },
     onMutate: async () => {
-      await queryClient.cancelQueries({ queryKey: ACTIVE_TIMER_QUERY_KEY });
-      const prev = queryClient.getQueryData<ActiveTimer | null>(
-        ACTIVE_TIMER_QUERY_KEY,
-      );
-      queryClient.setQueryData<ActiveTimer | null>(ACTIVE_TIMER_QUERY_KEY, null);
+      await queryClient.cancelQueries({ queryKey });
+      const prev = queryClient.getQueryData<ActiveTimer | null>(queryKey);
+      queryClient.setQueryData<ActiveTimer | null>(queryKey, null);
       return { prev };
     },
-    onError: (_err, _vars, ctx) => {
+    onError: (err, _vars, ctx) => {
       if (ctx?.prev !== undefined) {
-        queryClient.setQueryData(ACTIVE_TIMER_QUERY_KEY, ctx.prev);
+        queryClient.setQueryData(queryKey, ctx.prev);
       }
+      toast.error(err instanceof Error ? err.message : "Gagal mereset timer");
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ACTIVE_TIMER_QUERY_KEY });
+      if (shouldInvalidateRemote(isCloudMode)) {
+        queryClient.invalidateQueries({ queryKey });
+      }
     },
   });
 }
 
+export interface LogFocusSessionInput {
+  id?: string;
+  task_id: string | null;
+  area_id: string | null;
+  kind: FocusKind;
+  started_at: string;
+  duration_seconds: number;
+  completed: boolean;
+}
+
 export function useLogFocusSession() {
   const queryClient = useQueryClient();
-  const { userId } = useAuth();
+  const { userId, isCloudMode } = useAuth();
+  const queryKey = getFocusSessionsQueryKey(userId);
 
-  return useMutation({
-    mutationFn: async (input: {
-      task_id: string | null;
-      area_id: string | null;
-      kind: FocusKind;
-      started_at: string;
-      duration_seconds: number;
-      completed: boolean;
-    }) => {
-      const session: FocusSession = {
-        id: generateId(),
+  const mutation = useMutation({
+    mutationFn: async (input: LogFocusSessionInput & { id: string }) => {
+      const existing = queryClient.getQueryData<FocusSession[]>(queryKey) ?? [];
+      const session: FocusSession = existing.find((s) => s.id === input.id) ?? {
+        id: input.id,
         user_id: userId,
         task_id: input.task_id,
         area_id: input.area_id,
@@ -146,11 +183,10 @@ export function useLogFocusSession() {
       return session;
     },
     onMutate: async (input) => {
-      await queryClient.cancelQueries({ queryKey: FOCUS_SESSIONS_QUERY_KEY });
-      const prev =
-        queryClient.getQueryData<FocusSession[]>(FOCUS_SESSIONS_QUERY_KEY) ?? [];
+      await queryClient.cancelQueries({ queryKey });
+      const prev = queryClient.getQueryData<FocusSession[]>(queryKey) ?? [];
       const optimistic: FocusSession = {
-        id: generateId(),
+        id: input.id,
         user_id: userId,
         task_id: input.task_id,
         area_id: input.area_id,
@@ -160,19 +196,31 @@ export function useLogFocusSession() {
         completed: input.completed,
         created_at: new Date().toISOString(),
       };
-      queryClient.setQueryData<FocusSession[]>(FOCUS_SESSIONS_QUERY_KEY, [
-        optimistic,
-        ...prev,
-      ]);
+      queryClient.setQueryData<FocusSession[]>(queryKey, [optimistic, ...prev]);
       return { prev };
     },
-    onError: (_err, _vars, ctx) => {
+    onError: (err, _vars, ctx) => {
       if (ctx?.prev) {
-        queryClient.setQueryData(FOCUS_SESSIONS_QUERY_KEY, ctx.prev);
+        queryClient.setQueryData(queryKey, ctx.prev);
       }
+      toast.error(err instanceof Error ? err.message : "Gagal mencatat sesi fokus");
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: FOCUS_SESSIONS_QUERY_KEY });
+      if (shouldInvalidateRemote(isCloudMode)) {
+        queryClient.invalidateQueries({ queryKey });
+      }
     },
   });
+
+  return {
+    ...mutation,
+    mutate: (
+      input: LogFocusSessionInput,
+      options?: Parameters<typeof mutation.mutate>[1],
+    ) => mutation.mutate({ ...input, id: input.id ?? generateId() }, options),
+    mutateAsync: (
+      input: LogFocusSessionInput,
+      options?: Parameters<typeof mutation.mutateAsync>[1],
+    ) => mutation.mutateAsync({ ...input, id: input.id ?? generateId() }, options),
+  };
 }

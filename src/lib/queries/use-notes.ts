@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { createClient } from "@/lib/supabase/client";
 import { syncWrite } from "./mutate";
 import { useAuth } from "@/hooks/use-auth";
@@ -9,6 +10,21 @@ import type { Note, NoteTaskLink } from "@/types/database";
 
 export const NOTES_QUERY_KEY = ["notes"] as const;
 export const NOTE_TASK_LINKS_QUERY_KEY = ["note_task_links"] as const;
+
+export function getNotesQueryKey(userId: string) {
+  return ["notes", userId] as const;
+}
+
+export function getNoteTaskLinksQueryKey(userId: string) {
+  return ["note_task_links", userId] as const;
+}
+
+function shouldInvalidateRemote(isCloudMode: boolean): boolean {
+  return (
+    isCloudMode &&
+    (typeof navigator === "undefined" || navigator.onLine)
+  );
+}
 
 export function getNoteDisplayTitle(note: Pick<Note, "title" | "body">): string {
   if (note.title && note.title.trim()) return note.title.trim();
@@ -20,12 +36,18 @@ export function getNoteDisplayTitle(note: Pick<Note, "title" | "body">): string 
 }
 
 export function useNotes() {
-  const { user } = useAuth();
+  const { user, userId, loading, isCloudMode } = useAuth();
+  const queryClient = useQueryClient();
+  const queryKey = getNotesQueryKey(userId);
+
   return useQuery({
-    queryKey: NOTES_QUERY_KEY,
+    queryKey,
+    enabled: !loading,
     queryFn: async (): Promise<Note[]> => {
       const supabase = createClient();
-      if (!supabase || !user) return [];
+      if (!isCloudMode || !supabase || !user) {
+        return queryClient.getQueryData<Note[]>(queryKey) ?? [];
+      }
       const { data, error } = await supabase
         .from("notes")
         .select("*")
@@ -39,12 +61,18 @@ export function useNotes() {
 }
 
 export function useNoteTaskLinks() {
-  const { user } = useAuth();
+  const { user, userId, loading, isCloudMode } = useAuth();
+  const queryClient = useQueryClient();
+  const queryKey = getNoteTaskLinksQueryKey(userId);
+
   return useQuery({
-    queryKey: NOTE_TASK_LINKS_QUERY_KEY,
+    queryKey,
+    enabled: !loading,
     queryFn: async (): Promise<NoteTaskLink[]> => {
       const supabase = createClient();
-      if (!supabase || !user) return [];
+      if (!isCloudMode || !supabase || !user) {
+        return queryClient.getQueryData<NoteTaskLink[]>(queryKey) ?? [];
+      }
       const { data, error } = await supabase.from("note_task_links").select("*");
       if (error) throw error;
       return (data ?? []) as NoteTaskLink[];
@@ -52,22 +80,26 @@ export function useNoteTaskLinks() {
   });
 }
 
+export interface CreateNoteInput {
+  id?: string;
+  title?: string | null;
+  body?: string;
+  area_id?: string | null;
+  tags?: string[];
+  pinned?: boolean;
+}
+
 export function useCreateNote() {
   const queryClient = useQueryClient();
-  const { userId } = useAuth();
+  const { userId, isCloudMode } = useAuth();
+  const queryKey = getNotesQueryKey(userId);
 
-  return useMutation({
-    mutationFn: async (input: {
-      id?: string;
-      title?: string | null;
-      body?: string;
-      area_id?: string | null;
-      tags?: string[];
-      pinned?: boolean;
-    }) => {
+  const mutation = useMutation({
+    mutationFn: async (input: CreateNoteInput & { id: string }) => {
       const now = new Date().toISOString();
-      const note: Note = {
-        id: input.id ?? generateId(),
+      const existing = queryClient.getQueryData<Note[]>(queryKey) ?? [];
+      const note: Note = existing.find((n) => n.id === input.id) ?? {
+        id: input.id,
         user_id: userId,
         area_id: input.area_id ?? null,
         title: input.title ?? null,
@@ -87,11 +119,11 @@ export function useCreateNote() {
       return note;
     },
     onMutate: async (input) => {
-      await queryClient.cancelQueries({ queryKey: NOTES_QUERY_KEY });
-      const prev = queryClient.getQueryData<Note[]>(NOTES_QUERY_KEY) ?? [];
+      await queryClient.cancelQueries({ queryKey });
+      const prev = queryClient.getQueryData<Note[]>(queryKey) ?? [];
       const now = new Date().toISOString();
       const optimistic: Note = {
-        id: input.id ?? generateId(),
+        id: input.id,
         user_id: userId,
         area_id: input.area_id ?? null,
         title: input.title ?? null,
@@ -103,20 +135,37 @@ export function useCreateNote() {
         updated_at: now,
         deleted_at: null,
       };
-      queryClient.setQueryData<Note[]>(NOTES_QUERY_KEY, [optimistic, ...prev]);
+      queryClient.setQueryData<Note[]>(queryKey, [optimistic, ...prev]);
       return { prev };
     },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.prev) queryClient.setQueryData(NOTES_QUERY_KEY, ctx.prev);
+    onError: (err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(queryKey, ctx.prev);
+      toast.error(err instanceof Error ? err.message : "Gagal membuat catatan");
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: NOTES_QUERY_KEY });
+      if (shouldInvalidateRemote(isCloudMode)) {
+        queryClient.invalidateQueries({ queryKey });
+      }
     },
   });
+
+  return {
+    ...mutation,
+    mutate: (
+      input: CreateNoteInput,
+      options?: Parameters<typeof mutation.mutate>[1],
+    ) => mutation.mutate({ ...input, id: input.id ?? generateId() }, options),
+    mutateAsync: (
+      input: CreateNoteInput,
+      options?: Parameters<typeof mutation.mutateAsync>[1],
+    ) => mutation.mutateAsync({ ...input, id: input.id ?? generateId() }, options),
+  };
 }
 
 export function useUpdateNote() {
   const queryClient = useQueryClient();
+  const { userId, isCloudMode } = useAuth();
+  const queryKey = getNotesQueryKey(userId);
 
   return useMutation({
     mutationFn: async (
@@ -132,26 +181,31 @@ export function useUpdateNote() {
       });
     },
     onMutate: async (input) => {
-      await queryClient.cancelQueries({ queryKey: NOTES_QUERY_KEY });
-      const prev = queryClient.getQueryData<Note[]>(NOTES_QUERY_KEY) ?? [];
+      await queryClient.cancelQueries({ queryKey });
+      const prev = queryClient.getQueryData<Note[]>(queryKey) ?? [];
       const now = new Date().toISOString();
       queryClient.setQueryData<Note[]>(
-        NOTES_QUERY_KEY,
+        queryKey,
         prev.map((n) => (n.id === input.id ? { ...n, ...input, updated_at: now } : n)),
       );
       return { prev };
     },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.prev) queryClient.setQueryData(NOTES_QUERY_KEY, ctx.prev);
+    onError: (err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(queryKey, ctx.prev);
+      toast.error(err instanceof Error ? err.message : "Gagal memperbarui catatan");
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: NOTES_QUERY_KEY });
+      if (shouldInvalidateRemote(isCloudMode)) {
+        queryClient.invalidateQueries({ queryKey });
+      }
     },
   });
 }
 
 export function useDeleteNote() {
   const queryClient = useQueryClient();
+  const { userId, isCloudMode } = useAuth();
+  const queryKey = getNotesQueryKey(userId);
 
   return useMutation({
     mutationFn: async (id: string) => {
@@ -164,26 +218,30 @@ export function useDeleteNote() {
       });
     },
     onMutate: async (id) => {
-      await queryClient.cancelQueries({ queryKey: NOTES_QUERY_KEY });
-      const prev = queryClient.getQueryData<Note[]>(NOTES_QUERY_KEY) ?? [];
+      await queryClient.cancelQueries({ queryKey });
+      const prev = queryClient.getQueryData<Note[]>(queryKey) ?? [];
       queryClient.setQueryData<Note[]>(
-        NOTES_QUERY_KEY,
+        queryKey,
         prev.filter((n) => n.id !== id),
       );
       return { prev };
     },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.prev) queryClient.setQueryData(NOTES_QUERY_KEY, ctx.prev);
+    onError: (err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(queryKey, ctx.prev);
+      toast.error(err instanceof Error ? err.message : "Gagal menghapus catatan");
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: NOTES_QUERY_KEY });
+      if (shouldInvalidateRemote(isCloudMode)) {
+        queryClient.invalidateQueries({ queryKey });
+      }
     },
   });
 }
 
 export function useLinkNoteToTask() {
   const queryClient = useQueryClient();
-  const { userId } = useAuth();
+  const { userId, isCloudMode } = useAuth();
+  const queryKey = getNoteTaskLinksQueryKey(userId);
 
   return useMutation({
     mutationFn: async (input: { note_id: string; task_id: string }) => {
@@ -201,22 +259,24 @@ export function useLinkNoteToTask() {
       return row;
     },
     onMutate: async (input) => {
-      await queryClient.cancelQueries({ queryKey: NOTE_TASK_LINKS_QUERY_KEY });
-      const prev =
-        queryClient.getQueryData<NoteTaskLink[]>(NOTE_TASK_LINKS_QUERY_KEY) ?? [];
+      await queryClient.cancelQueries({ queryKey });
+      const prev = queryClient.getQueryData<NoteTaskLink[]>(queryKey) ?? [];
       if (!prev.some((l) => l.note_id === input.note_id && l.task_id === input.task_id)) {
-        queryClient.setQueryData<NoteTaskLink[]>(NOTE_TASK_LINKS_QUERY_KEY, [
+        queryClient.setQueryData<NoteTaskLink[]>(queryKey, [
           ...prev,
           { note_id: input.note_id, task_id: input.task_id, user_id: userId },
         ]);
       }
       return { prev };
     },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.prev) queryClient.setQueryData(NOTE_TASK_LINKS_QUERY_KEY, ctx.prev);
+    onError: (err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(queryKey, ctx.prev);
+      toast.error(err instanceof Error ? err.message : "Gagal menautkan catatan");
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: NOTE_TASK_LINKS_QUERY_KEY });
+      if (shouldInvalidateRemote(isCloudMode)) {
+        queryClient.invalidateQueries({ queryKey });
+      }
     },
   });
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { createClient } from "@/lib/supabase/client";
 import { syncWrite } from "./mutate";
 import { useAuth } from "@/hooks/use-auth";
@@ -11,13 +12,34 @@ import type { Subtask, Task, TaskPriority, TaskStatus } from "@/types/database";
 export const TASKS_QUERY_KEY = ["tasks"] as const;
 export const SUBTASKS_QUERY_KEY = ["subtasks"] as const;
 
+export function getTasksQueryKey(userId: string) {
+  return ["tasks", userId] as const;
+}
+
+export function getSubtasksQueryKey(userId: string) {
+  return ["subtasks", userId] as const;
+}
+
+function shouldInvalidateRemote(isCloudMode: boolean): boolean {
+  return (
+    isCloudMode &&
+    (typeof navigator === "undefined" || navigator.onLine)
+  );
+}
+
 export function useTasks() {
-  const { user } = useAuth();
+  const { user, userId, loading, isCloudMode } = useAuth();
+  const queryClient = useQueryClient();
+  const queryKey = getTasksQueryKey(userId);
+
   return useQuery({
-    queryKey: TASKS_QUERY_KEY,
+    queryKey,
+    enabled: !loading,
     queryFn: async (): Promise<Task[]> => {
       const supabase = createClient();
-      if (!supabase || !user) return [];
+      if (!isCloudMode || !supabase || !user) {
+        return queryClient.getQueryData<Task[]>(queryKey) ?? [];
+      }
       const { data, error } = await supabase
         .from("tasks")
         .select("*")
@@ -31,12 +53,18 @@ export function useTasks() {
 }
 
 export function useSubtasks() {
-  const { user } = useAuth();
+  const { user, userId, loading, isCloudMode } = useAuth();
+  const queryClient = useQueryClient();
+  const queryKey = getSubtasksQueryKey(userId);
+
   return useQuery({
-    queryKey: SUBTASKS_QUERY_KEY,
+    queryKey,
+    enabled: !loading,
     queryFn: async (): Promise<Subtask[]> => {
       const supabase = createClient();
-      if (!supabase || !user) return [];
+      if (!isCloudMode || !supabase || !user) {
+        return queryClient.getQueryData<Subtask[]>(queryKey) ?? [];
+      }
       const { data, error } = await supabase
         .from("subtasks")
         .select("*")
@@ -64,14 +92,16 @@ export interface CreateTaskInput {
 
 export function useCreateTask() {
   const queryClient = useQueryClient();
-  const { userId } = useAuth();
+  const { userId, isCloudMode } = useAuth();
+  const queryKey = getTasksQueryKey(userId);
 
-  return useMutation({
-    mutationFn: async (input: CreateTaskInput) => {
+  const mutation = useMutation({
+    mutationFn: async (input: CreateTaskInput & { id: string }) => {
       const now = new Date().toISOString();
-      const existing = queryClient.getQueryData<Task[]>(TASKS_QUERY_KEY) ?? [];
-      const task: Task = {
-        id: input.id ?? generateId(),
+      const existing = queryClient.getQueryData<Task[]>(queryKey) ?? [];
+      const existingMatch = existing.find((t) => t.id === input.id);
+      const task: Task = existingMatch ?? {
+        id: input.id,
         user_id: userId,
         area_id: input.area_id ?? null,
         title: input.title.trim(),
@@ -97,11 +127,11 @@ export function useCreateTask() {
       return task;
     },
     onMutate: async (input) => {
-      await queryClient.cancelQueries({ queryKey: TASKS_QUERY_KEY });
-      const prev = queryClient.getQueryData<Task[]>(TASKS_QUERY_KEY) ?? [];
+      await queryClient.cancelQueries({ queryKey });
+      const prev = queryClient.getQueryData<Task[]>(queryKey) ?? [];
       const now = new Date().toISOString();
       const optimistic: Task = {
-        id: input.id ?? generateId(),
+        id: input.id,
         user_id: userId,
         area_id: input.area_id ?? null,
         title: input.title.trim(),
@@ -119,20 +149,37 @@ export function useCreateTask() {
         updated_at: now,
         deleted_at: null,
       };
-      queryClient.setQueryData<Task[]>(TASKS_QUERY_KEY, [optimistic, ...prev]);
+      queryClient.setQueryData<Task[]>(queryKey, [optimistic, ...prev]);
       return { prev };
     },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.prev) queryClient.setQueryData(TASKS_QUERY_KEY, ctx.prev);
+    onError: (err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(queryKey, ctx.prev);
+      toast.error(err instanceof Error ? err.message : "Gagal menyimpan tugas");
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: TASKS_QUERY_KEY });
+      if (shouldInvalidateRemote(isCloudMode)) {
+        queryClient.invalidateQueries({ queryKey });
+      }
     },
   });
+
+  return {
+    ...mutation,
+    mutate: (
+      input: CreateTaskInput,
+      options?: Parameters<typeof mutation.mutate>[1],
+    ) => mutation.mutate({ ...input, id: input.id ?? generateId() }, options),
+    mutateAsync: (
+      input: CreateTaskInput,
+      options?: Parameters<typeof mutation.mutateAsync>[1],
+    ) => mutation.mutateAsync({ ...input, id: input.id ?? generateId() }, options),
+  };
 }
 
 export function useUpdateTask() {
   const queryClient = useQueryClient();
+  const { userId, isCloudMode } = useAuth();
+  const queryKey = getTasksQueryKey(userId);
 
   return useMutation({
     mutationFn: async (
@@ -152,27 +199,31 @@ export function useUpdateTask() {
       });
     },
     onMutate: async (input) => {
-      await queryClient.cancelQueries({ queryKey: TASKS_QUERY_KEY });
-      const prev = queryClient.getQueryData<Task[]>(TASKS_QUERY_KEY) ?? [];
+      await queryClient.cancelQueries({ queryKey });
+      const prev = queryClient.getQueryData<Task[]>(queryKey) ?? [];
       const now = new Date().toISOString();
       queryClient.setQueryData<Task[]>(
-        TASKS_QUERY_KEY,
+        queryKey,
         prev.map((t) => (t.id === input.id ? { ...t, ...input, updated_at: now } : t)),
       );
       return { prev };
     },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.prev) queryClient.setQueryData(TASKS_QUERY_KEY, ctx.prev);
+    onError: (err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(queryKey, ctx.prev);
+      toast.error(err instanceof Error ? err.message : "Gagal memperbarui tugas");
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: TASKS_QUERY_KEY });
+      if (shouldInvalidateRemote(isCloudMode)) {
+        queryClient.invalidateQueries({ queryKey });
+      }
     },
   });
 }
 
 export function useToggleTaskDone() {
   const queryClient = useQueryClient();
-  const { userId } = useAuth();
+  const { userId, isCloudMode } = useAuth();
+  const queryKey = getTasksQueryKey(userId);
 
   return useMutation({
     mutationFn: async (task: Task) => {
@@ -211,19 +262,23 @@ export function useToggleTaskDone() {
             op: "insert",
             payload: nextInstance as unknown as Record<string, unknown>,
           });
+          if (!isCloudMode) {
+            const current = queryClient.getQueryData<Task[]>(queryKey) ?? [];
+            queryClient.setQueryData<Task[]>(queryKey, [nextInstance, ...current]);
+          }
         }
       }
 
       return { nextDone, nextInstance };
     },
     onMutate: async (task) => {
-      await queryClient.cancelQueries({ queryKey: TASKS_QUERY_KEY });
-      const prev = queryClient.getQueryData<Task[]>(TASKS_QUERY_KEY) ?? [];
+      await queryClient.cancelQueries({ queryKey });
+      const prev = queryClient.getQueryData<Task[]>(queryKey) ?? [];
       const now = new Date().toISOString();
       const nextDone = task.status !== "done";
 
       queryClient.setQueryData<Task[]>(
-        TASKS_QUERY_KEY,
+        queryKey,
         prev.map((t) =>
           t.id === task.id
             ? {
@@ -237,17 +292,22 @@ export function useToggleTaskDone() {
       );
       return { prev };
     },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.prev) queryClient.setQueryData(TASKS_QUERY_KEY, ctx.prev);
+    onError: (err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(queryKey, ctx.prev);
+      toast.error(err instanceof Error ? err.message : "Gagal mengubah status tugas");
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: TASKS_QUERY_KEY });
+      if (shouldInvalidateRemote(isCloudMode)) {
+        queryClient.invalidateQueries({ queryKey });
+      }
     },
   });
 }
 
 export function useDeleteTask() {
   const queryClient = useQueryClient();
+  const { userId, isCloudMode } = useAuth();
+  const queryKey = getTasksQueryKey(userId);
 
   return useMutation({
     mutationFn: async (id: string) => {
@@ -260,38 +320,42 @@ export function useDeleteTask() {
       });
     },
     onMutate: async (id) => {
-      await queryClient.cancelQueries({ queryKey: TASKS_QUERY_KEY });
-      const prev = queryClient.getQueryData<Task[]>(TASKS_QUERY_KEY) ?? [];
+      await queryClient.cancelQueries({ queryKey });
+      const prev = queryClient.getQueryData<Task[]>(queryKey) ?? [];
       queryClient.setQueryData<Task[]>(
-        TASKS_QUERY_KEY,
+        queryKey,
         prev.filter((t) => t.id !== id),
       );
       return { prev };
     },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.prev) queryClient.setQueryData(TASKS_QUERY_KEY, ctx.prev);
+    onError: (err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(queryKey, ctx.prev);
+      toast.error(err instanceof Error ? err.message : "Gagal menghapus tugas");
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: TASKS_QUERY_KEY });
+      if (shouldInvalidateRemote(isCloudMode)) {
+        queryClient.invalidateQueries({ queryKey });
+      }
     },
   });
 }
 
 export function useCreateSubtask() {
   const queryClient = useQueryClient();
-  const { userId } = useAuth();
+  const { userId, isCloudMode } = useAuth();
+  const queryKey = getSubtasksQueryKey(userId);
 
-  return useMutation({
-    mutationFn: async (input: { task_id: string; title: string }) => {
+  const mutation = useMutation({
+    mutationFn: async (input: { id: string; task_id: string; title: string }) => {
       const now = new Date().toISOString();
-      const prev = queryClient.getQueryData<Subtask[]>(SUBTASKS_QUERY_KEY) ?? [];
-      const sub: Subtask = {
-        id: generateId(),
+      const existing = queryClient.getQueryData<Subtask[]>(queryKey) ?? [];
+      const sub: Subtask = existing.find((s) => s.id === input.id) ?? {
+        id: input.id,
         user_id: userId,
         task_id: input.task_id,
         title: input.title.trim(),
         done: false,
-        sort_order: prev.filter((s) => s.task_id === input.task_id).length + 1,
+        sort_order: existing.filter((s) => s.task_id === input.task_id).length + 1,
         created_at: now,
         updated_at: now,
         deleted_at: null,
@@ -304,11 +368,11 @@ export function useCreateSubtask() {
       return sub;
     },
     onMutate: async (input) => {
-      await queryClient.cancelQueries({ queryKey: SUBTASKS_QUERY_KEY });
-      const prev = queryClient.getQueryData<Subtask[]>(SUBTASKS_QUERY_KEY) ?? [];
+      await queryClient.cancelQueries({ queryKey });
+      const prev = queryClient.getQueryData<Subtask[]>(queryKey) ?? [];
       const now = new Date().toISOString();
       const optimistic: Subtask = {
-        id: generateId(),
+        id: input.id,
         user_id: userId,
         task_id: input.task_id,
         title: input.title.trim(),
@@ -318,20 +382,37 @@ export function useCreateSubtask() {
         updated_at: now,
         deleted_at: null,
       };
-      queryClient.setQueryData<Subtask[]>(SUBTASKS_QUERY_KEY, [...prev, optimistic]);
+      queryClient.setQueryData<Subtask[]>(queryKey, [...prev, optimistic]);
       return { prev };
     },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.prev) queryClient.setQueryData(SUBTASKS_QUERY_KEY, ctx.prev);
+    onError: (err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(queryKey, ctx.prev);
+      toast.error(err instanceof Error ? err.message : "Gagal menambah subtugas");
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: SUBTASKS_QUERY_KEY });
+      if (shouldInvalidateRemote(isCloudMode)) {
+        queryClient.invalidateQueries({ queryKey });
+      }
     },
   });
+
+  return {
+    ...mutation,
+    mutate: (
+      input: { id?: string; task_id: string; title: string },
+      options?: Parameters<typeof mutation.mutate>[1],
+    ) => mutation.mutate({ ...input, id: input.id ?? generateId() }, options),
+    mutateAsync: (
+      input: { id?: string; task_id: string; title: string },
+      options?: Parameters<typeof mutation.mutateAsync>[1],
+    ) => mutation.mutateAsync({ ...input, id: input.id ?? generateId() }, options),
+  };
 }
 
 export function useToggleSubtask() {
   const queryClient = useQueryClient();
+  const { userId, isCloudMode } = useAuth();
+  const queryKey = getSubtasksQueryKey(userId);
 
   return useMutation({
     mutationFn: async (sub: Subtask) => {
@@ -344,25 +425,30 @@ export function useToggleSubtask() {
       });
     },
     onMutate: async (sub) => {
-      await queryClient.cancelQueries({ queryKey: SUBTASKS_QUERY_KEY });
-      const prev = queryClient.getQueryData<Subtask[]>(SUBTASKS_QUERY_KEY) ?? [];
+      await queryClient.cancelQueries({ queryKey });
+      const prev = queryClient.getQueryData<Subtask[]>(queryKey) ?? [];
       queryClient.setQueryData<Subtask[]>(
-        SUBTASKS_QUERY_KEY,
+        queryKey,
         prev.map((s) => (s.id === sub.id ? { ...s, done: !s.done } : s)),
       );
       return { prev };
     },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.prev) queryClient.setQueryData(SUBTASKS_QUERY_KEY, ctx.prev);
+    onError: (err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(queryKey, ctx.prev);
+      toast.error(err instanceof Error ? err.message : "Gagal mengubah subtugas");
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: SUBTASKS_QUERY_KEY });
+      if (shouldInvalidateRemote(isCloudMode)) {
+        queryClient.invalidateQueries({ queryKey });
+      }
     },
   });
 }
 
 export function useDeleteSubtask() {
   const queryClient = useQueryClient();
+  const { userId, isCloudMode } = useAuth();
+  const queryKey = getSubtasksQueryKey(userId);
 
   return useMutation({
     mutationFn: async (id: string) => {
@@ -375,19 +461,22 @@ export function useDeleteSubtask() {
       });
     },
     onMutate: async (id) => {
-      await queryClient.cancelQueries({ queryKey: SUBTASKS_QUERY_KEY });
-      const prev = queryClient.getQueryData<Subtask[]>(SUBTASKS_QUERY_KEY) ?? [];
+      await queryClient.cancelQueries({ queryKey });
+      const prev = queryClient.getQueryData<Subtask[]>(queryKey) ?? [];
       queryClient.setQueryData<Subtask[]>(
-        SUBTASKS_QUERY_KEY,
+        queryKey,
         prev.filter((s) => s.id !== id),
       );
       return { prev };
     },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.prev) queryClient.setQueryData(SUBTASKS_QUERY_KEY, ctx.prev);
+    onError: (err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(queryKey, ctx.prev);
+      toast.error(err instanceof Error ? err.message : "Gagal menghapus subtugas");
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: SUBTASKS_QUERY_KEY });
+      if (shouldInvalidateRemote(isCloudMode)) {
+        queryClient.invalidateQueries({ queryKey });
+      }
     },
   });
 }

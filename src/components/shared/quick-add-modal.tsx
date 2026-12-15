@@ -10,7 +10,7 @@ import {
 import { QuickAddInput } from "./quick-add-input";
 
 export function QuickAddModal() {
-  const { quickAddOpen, setQuickAddOpen } = useAppState();
+  const { quickAddOpen, setQuickAddOpen, quickAddDefaultText } = useAppState();
 
   return (
     <Dialog open={quickAddOpen} onOpenChange={setQuickAddOpen}>
@@ -21,7 +21,12 @@ export function QuickAddModal() {
           <code>n: ide konten</code>, atau <code>e: rapat senin jam 14</code>.
         </DialogDescription>
       </DialogHeader>
-      <QuickAddInput autoFocus onCreated={() => setQuickAddOpen(false)} />
+      <QuickAddInput
+        key={`${quickAddOpen}-${quickAddDefaultText}`}
+        defaultText={quickAddDefaultText}
+        autoFocus
+        onCreated={() => setQuickAddOpen(false)}
+      />
     </Dialog>
   );
 }

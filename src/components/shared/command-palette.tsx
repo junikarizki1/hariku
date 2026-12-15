@@ -78,6 +78,7 @@ export function CommandPalette() {
             className="px-2 py-1.5 text-xs font-medium text-muted-foreground"
           >
             <Command.Item
+              value="tambah tugas catatan jadwal cepat q"
               onSelect={() => {
                 setCommandOpen(false);
                 openQuickAdd();
@@ -106,6 +107,7 @@ export function CommandPalette() {
               return (
                 <Command.Item
                   key={item.path}
+                  value={`navigasi ${item.label} ${item.path}`}
                   onSelect={() => go(item.path)}
                   className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-foreground aria-selected:bg-accent aria-selected:text-accent-foreground cursor-pointer"
                 >
@@ -179,6 +181,7 @@ export function CommandPalette() {
             className="px-2 py-1.5 text-xs font-medium text-muted-foreground"
           >
             <Command.Item
+              value="tema terang light"
               onSelect={() => {
                 updateSettings.mutate({ theme: "light" });
                 setCommandOpen(false);
@@ -189,6 +192,7 @@ export function CommandPalette() {
               <span>Tema Terang</span>
             </Command.Item>
             <Command.Item
+              value="tema gelap dark"
               onSelect={() => {
                 updateSettings.mutate({ theme: "dark" });
                 setCommandOpen(false);
@@ -199,6 +203,7 @@ export function CommandPalette() {
               <span>Tema Gelap</span>
             </Command.Item>
             <Command.Item
+              value="tema otomatis system"
               onSelect={() => {
                 updateSettings.mutate({ theme: "system" });
                 setCommandOpen(false);

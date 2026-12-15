@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { createClient } from "@/lib/supabase/client";
 import { syncWrite } from "./mutate";
 import { useAuth } from "@/hooks/use-auth";
@@ -17,16 +18,31 @@ const DEFAULT_AREAS: Array<{ name: string; color: string; icon: string; sort_ord
 
 export const AREAS_QUERY_KEY = ["areas"] as const;
 
+export function getAreasQueryKey(userId: string) {
+  return ["areas", userId] as const;
+}
+
+function shouldInvalidateRemote(isCloudMode: boolean): boolean {
+  return (
+    isCloudMode &&
+    (typeof navigator === "undefined" || navigator.onLine)
+  );
+}
+
 export function useAreas() {
-  const { user, userId } = useAuth();
+  const { user, userId, loading, isCloudMode } = useAuth();
   const queryClient = useQueryClient();
-  const seededRef = React.useRef(false);
+  const seededRef = React.useRef<string | null>(null);
+  const queryKey = getAreasQueryKey(userId);
 
   const query = useQuery({
-    queryKey: AREAS_QUERY_KEY,
+    queryKey,
+    enabled: !loading,
     queryFn: async (): Promise<Area[]> => {
       const supabase = createClient();
-      if (!supabase || !user) return [];
+      if (!isCloudMode || !supabase || !user) {
+        return queryClient.getQueryData<Area[]>(queryKey) ?? [];
+      }
       const { data, error } = await supabase
         .from("areas")
         .select("*")
@@ -37,15 +53,15 @@ export function useAreas() {
     },
   });
 
-  // Fallback seed bila akun baru belum memiliki area
+  // Fallback seed bila akun baru atau pratinjau lokal belum memiliki area
   React.useEffect(() => {
-    if (seededRef.current || !query.isSuccess || !query.data || query.data.length > 0) return;
-    if (typeof navigator !== "undefined" && !navigator.onLine) return;
+    if (loading || !query.isSuccess || !query.data || query.data.length > 0) return;
+    if (seededRef.current === userId) return;
 
     const supabase = createClient();
-    if (supabase && !user) return;
+    if (isCloudMode && typeof navigator !== "undefined" && !navigator.onLine) return;
 
-    seededRef.current = true;
+    seededRef.current = userId;
     const now = new Date().toISOString();
     const seeded: Area[] = DEFAULT_AREAS.map((a) => ({
       id: generateId(),
@@ -59,27 +75,30 @@ export function useAreas() {
       deleted_at: null,
     }));
 
-    queryClient.setQueryData(AREAS_QUERY_KEY, seeded);
-    if (supabase && user) {
-      void supabase.from("areas").insert(seeded).then(() => {
-        queryClient.invalidateQueries({ queryKey: AREAS_QUERY_KEY });
+    queryClient.setQueryData(queryKey, seeded);
+    if (isCloudMode && supabase && user) {
+      void supabase.from("areas").insert(seeded).then(({ error }) => {
+        if (!error) {
+          queryClient.invalidateQueries({ queryKey });
+        }
       });
     }
-  }, [query.isSuccess, query.data, queryClient, user, userId]);
+  }, [loading, query.isSuccess, query.data, queryClient, queryKey, user, userId, isCloudMode]);
 
   return query;
 }
 
 export function useCreateArea() {
   const queryClient = useQueryClient();
-  const { userId } = useAuth();
+  const { userId, isCloudMode } = useAuth();
+  const queryKey = getAreasQueryKey(userId);
 
-  return useMutation({
-    mutationFn: async (input: { name: string; color: string; icon?: string | null }) => {
+  const mutation = useMutation({
+    mutationFn: async (input: { id: string; name: string; color: string; icon?: string | null }) => {
       const now = new Date().toISOString();
-      const existing = queryClient.getQueryData<Area[]>(AREAS_QUERY_KEY) ?? [];
-      const area: Area = {
-        id: generateId(),
+      const existing = queryClient.getQueryData<Area[]>(queryKey) ?? [];
+      const area: Area = existing.find((a) => a.id === input.id) ?? {
+        id: input.id,
         user_id: userId,
         name: input.name.trim(),
         color: input.color,
@@ -97,11 +116,11 @@ export function useCreateArea() {
       return area;
     },
     onMutate: async (input) => {
-      await queryClient.cancelQueries({ queryKey: AREAS_QUERY_KEY });
-      const prev = queryClient.getQueryData<Area[]>(AREAS_QUERY_KEY) ?? [];
+      await queryClient.cancelQueries({ queryKey });
+      const prev = queryClient.getQueryData<Area[]>(queryKey) ?? [];
       const now = new Date().toISOString();
       const optimistic: Area = {
-        id: `temp-${Date.now()}`,
+        id: input.id,
         user_id: userId,
         name: input.name.trim(),
         color: input.color,
@@ -111,20 +130,37 @@ export function useCreateArea() {
         updated_at: now,
         deleted_at: null,
       };
-      queryClient.setQueryData<Area[]>(AREAS_QUERY_KEY, [...prev, optimistic]);
+      queryClient.setQueryData<Area[]>(queryKey, [...prev, optimistic]);
       return { prev };
     },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.prev) queryClient.setQueryData(AREAS_QUERY_KEY, ctx.prev);
+    onError: (err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(queryKey, ctx.prev);
+      toast.error(err instanceof Error ? err.message : "Gagal menambah area");
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: AREAS_QUERY_KEY });
+      if (shouldInvalidateRemote(isCloudMode)) {
+        queryClient.invalidateQueries({ queryKey });
+      }
     },
   });
+
+  return {
+    ...mutation,
+    mutate: (
+      input: { id?: string; name: string; color: string; icon?: string | null },
+      options?: Parameters<typeof mutation.mutate>[1],
+    ) => mutation.mutate({ ...input, id: input.id ?? generateId() }, options),
+    mutateAsync: (
+      input: { id?: string; name: string; color: string; icon?: string | null },
+      options?: Parameters<typeof mutation.mutateAsync>[1],
+    ) => mutation.mutateAsync({ ...input, id: input.id ?? generateId() }, options),
+  };
 }
 
 export function useUpdateArea() {
   const queryClient = useQueryClient();
+  const { userId, isCloudMode } = useAuth();
+  const queryKey = getAreasQueryKey(userId);
 
   return useMutation({
     mutationFn: async (input: {
@@ -148,25 +184,30 @@ export function useUpdateArea() {
       });
     },
     onMutate: async (input) => {
-      await queryClient.cancelQueries({ queryKey: AREAS_QUERY_KEY });
-      const prev = queryClient.getQueryData<Area[]>(AREAS_QUERY_KEY) ?? [];
+      await queryClient.cancelQueries({ queryKey });
+      const prev = queryClient.getQueryData<Area[]>(queryKey) ?? [];
       queryClient.setQueryData<Area[]>(
-        AREAS_QUERY_KEY,
+        queryKey,
         prev.map((a) => (a.id === input.id ? { ...a, ...input } : a)),
       );
       return { prev };
     },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.prev) queryClient.setQueryData(AREAS_QUERY_KEY, ctx.prev);
+    onError: (err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(queryKey, ctx.prev);
+      toast.error(err instanceof Error ? err.message : "Gagal memperbarui area");
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: AREAS_QUERY_KEY });
+      if (shouldInvalidateRemote(isCloudMode)) {
+        queryClient.invalidateQueries({ queryKey });
+      }
     },
   });
 }
 
 export function useDeleteArea() {
   const queryClient = useQueryClient();
+  const { userId, isCloudMode } = useAuth();
+  const queryKey = getAreasQueryKey(userId);
 
   return useMutation({
     mutationFn: async (id: string) => {
@@ -179,19 +220,22 @@ export function useDeleteArea() {
       });
     },
     onMutate: async (id) => {
-      await queryClient.cancelQueries({ queryKey: AREAS_QUERY_KEY });
-      const prev = queryClient.getQueryData<Area[]>(AREAS_QUERY_KEY) ?? [];
+      await queryClient.cancelQueries({ queryKey });
+      const prev = queryClient.getQueryData<Area[]>(queryKey) ?? [];
       queryClient.setQueryData<Area[]>(
-        AREAS_QUERY_KEY,
+        queryKey,
         prev.filter((a) => a.id !== id),
       );
       return { prev };
     },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.prev) queryClient.setQueryData(AREAS_QUERY_KEY, ctx.prev);
+    onError: (err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(queryKey, ctx.prev);
+      toast.error(err instanceof Error ? err.message : "Gagal menghapus area");
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: AREAS_QUERY_KEY });
+      if (shouldInvalidateRemote(isCloudMode)) {
+        queryClient.invalidateQueries({ queryKey });
+      }
     },
   });
 }

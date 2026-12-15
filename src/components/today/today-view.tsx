@@ -521,7 +521,7 @@ export function TodayView() {
                 topNotes.map((n) => (
                   <Link
                     key={n.id}
-                    href="/catatan"
+                    href={`/catatan?noteId=${n.id}`}
                     className="flex items-center justify-between gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:border-primary/40 transition-colors"
                   >
                     <span className="truncate font-medium">

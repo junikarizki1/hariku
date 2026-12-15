@@ -28,6 +28,30 @@ import { Textarea } from "@/components/ui/textarea";
 import type { CalendarEvent } from "@/types/database";
 
 const WEEKDAY_LABELS = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
+const RRULE_DAY_TO_JS: Record<string, number> = {
+  SU: 0,
+  MO: 1,
+  TU: 2,
+  WE: 3,
+  TH: 4,
+  FR: 5,
+  SA: 6,
+};
+
+function parseWeekdaysFromRRule(rrule: string | null, fallbackDate: Date | null): number[] {
+  if (rrule) {
+    const match = rrule.match(/BYDAY=([A-Z,]+)/i);
+    if (match) {
+      const parsed = match[1]
+        .toUpperCase()
+        .split(",")
+        .map((code) => RRULE_DAY_TO_JS[code])
+        .filter((idx): idx is number => idx !== undefined);
+      if (parsed.length > 0) return parsed;
+    }
+  }
+  return fallbackDate ? [fallbackDate.getDay()] : [];
+}
 
 function detectFreq(rrule: string | null): SimpleFreq {
   if (!rrule) return "NONE";
@@ -104,8 +128,8 @@ function EventFormBody({
   const [freq, setFreq] = React.useState<SimpleFreq>(
     event ? detectFreq(event.rrule) : "NONE",
   );
-  const [weekdays, setWeekdays] = React.useState<number[]>(
-    initialRefStart ? [initialRefStart.getDay()] : [],
+  const [weekdays, setWeekdays] = React.useState<number[]>(() =>
+    parseWeekdaysFromRRule(event?.rrule ?? null, initialRefStart),
   );
   const [untilDate, setUntilDate] = React.useState(
     event?.rrule_until ? getLocalDateKey(event.rrule_until, timezone) : "",
@@ -127,7 +151,7 @@ function EventFormBody({
     );
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !startDate) {
       toast.error("Judul dan tanggal mulai wajib diisi");
@@ -185,12 +209,12 @@ function EventFormBody({
       const nextExceptions = Array.from(
         new Set([...(event.exceptions ?? []), occurrenceDate.toISOString()]),
       );
-      updateEvent.mutate({
-        id: event.id,
-        exceptions: nextExceptions,
-      });
-      createEvent.mutate(
-        {
+      try {
+        await updateEvent.mutateAsync({
+          id: event.id,
+          exceptions: nextExceptions,
+        });
+        await createEvent.mutateAsync({
           title: title.trim(),
           area_id: areaId || null,
           location: location.trim() || null,
@@ -200,14 +224,12 @@ function EventFormBody({
           all_day: allDay,
           rrule: null,
           reminder_offsets: reminderOffsets,
-        },
-        {
-          onSuccess: () => {
-            toast.success("Instans acara diperbarui");
-            onClose();
-          },
-        },
-      );
+        });
+        toast.success("Instans acara diperbarui");
+        onClose();
+      } catch {
+        // Error sudah ditangani oleh onError masing-masing mutasi
+      }
       return;
     }
 

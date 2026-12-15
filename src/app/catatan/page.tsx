@@ -1,6 +1,8 @@
 "use client";
 
 import * as React from "react";
+import { Suspense } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   Archive,
   LayoutGrid,
@@ -30,7 +32,10 @@ import { Select } from "@/components/ui/select";
 import { Tabs } from "@/components/ui/tabs";
 import type { Note } from "@/types/database";
 
-export default function NotesPage() {
+function NotesPageContent() {
+  const searchParams = useSearchParams();
+  const initialNoteId = searchParams.get("noteId");
+
   const { data: notes = [], isLoading } = useNotes();
   const { data: areas = [] } = useAreas();
   const { selectedAreaId } = useAppState();
@@ -41,7 +46,7 @@ export default function NotesPage() {
   const [tagFilter, setTagFilter] = React.useState("all");
   const [showArchived, setShowArchived] = React.useState(false);
   const [viewMode, setViewMode] = React.useState<"grid" | "list">("grid");
-  const [activeNoteId, setActiveNoteId] = React.useState<string | null>(null);
+  const [activeNoteId, setActiveNoteId] = React.useState<string | null>(initialNoteId);
 
   const areaMap = React.useMemo(
     () => new Map(areas.map((a) => [a.id, a])),
@@ -285,5 +290,13 @@ export default function NotesPage() {
         allTags={allTags}
       />
     </div>
+  );
+}
+
+export default function NotesPage() {
+  return (
+    <Suspense fallback={<div className="h-64 rounded-xl bg-muted animate-pulse" />}>
+      <NotesPageContent />
+    </Suspense>
   );
 }

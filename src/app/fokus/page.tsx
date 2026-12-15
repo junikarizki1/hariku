@@ -13,6 +13,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { toast } from "sonner";
 import { formatDurationCompact, getLocalDateKey } from "@/lib/time";
 import { formatTimerClock, useTimer } from "@/hooks/use-timer";
 import { useAreas } from "@/lib/queries/use-areas";
@@ -142,9 +143,13 @@ function FocusPageContent() {
           <Tabs
             value={timer.selectedKind}
             onValueChange={(v) => {
-              if (!timer.activeTimer) {
-                timer.setSelectedKind(v as FocusKind);
+              if (timer.activeTimer) {
+                toast.info(
+                  "Reset atau selesaikan timer aktif terlebih dahulu untuk mengganti mode",
+                );
+                return;
               }
+              timer.setSelectedKind(v as FocusKind);
             }}
             options={[
               { value: "focus", label: `Fokus (${timer.pomodoro.focus}m)` },
@@ -315,80 +320,113 @@ function FocusPageContent() {
           <CardTitle>Durasi Pomodoro (menit)</CardTitle>
         </CardHeader>
         <CardContent className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div className="space-y-1">
-            <Label htmlFor="pom-focus">Fokus</Label>
-            <Input
-              id="pom-focus"
-              type="number"
-              min={1}
-              max={120}
-              value={timer.pomodoro.focus}
-              onChange={(e) =>
-                updateSettings.mutate({
-                  pomodoro: {
-                    ...timer.pomodoro,
-                    focus: Math.max(1, Number(e.target.value) || 25),
-                  },
-                })
-              }
-            />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="pom-short">Istirahat Pendek</Label>
-            <Input
-              id="pom-short"
-              type="number"
-              min={1}
-              max={60}
-              value={timer.pomodoro.short}
-              onChange={(e) =>
-                updateSettings.mutate({
-                  pomodoro: {
-                    ...timer.pomodoro,
-                    short: Math.max(1, Number(e.target.value) || 5),
-                  },
-                })
-              }
-            />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="pom-long">Istirahat Panjang</Label>
-            <Input
-              id="pom-long"
-              type="number"
-              min={1}
-              max={60}
-              value={timer.pomodoro.long}
-              onChange={(e) =>
-                updateSettings.mutate({
-                  pomodoro: {
-                    ...timer.pomodoro,
-                    long: Math.max(1, Number(e.target.value) || 15),
-                  },
-                })
-              }
-            />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="pom-cycles">Siklus</Label>
-            <Input
-              id="pom-cycles"
-              type="number"
-              min={1}
-              max={10}
-              value={timer.pomodoro.cycles}
-              onChange={(e) =>
-                updateSettings.mutate({
-                  pomodoro: {
-                    ...timer.pomodoro,
-                    cycles: Math.max(1, Number(e.target.value) || 4),
-                  },
-                })
-              }
-            />
-          </div>
+          <PomodoroNumberField
+            id="pom-focus"
+            label="Fokus"
+            min={1}
+            max={120}
+            value={timer.pomodoro.focus}
+            onCommit={(val) =>
+              updateSettings.mutate({
+                pomodoro: { ...timer.pomodoro, focus: val },
+              })
+            }
+          />
+          <PomodoroNumberField
+            id="pom-short"
+            label="Istirahat Pendek"
+            min={1}
+            max={60}
+            value={timer.pomodoro.short}
+            onCommit={(val) =>
+              updateSettings.mutate({
+                pomodoro: { ...timer.pomodoro, short: val },
+              })
+            }
+          />
+          <PomodoroNumberField
+            id="pom-long"
+            label="Istirahat Panjang"
+            min={1}
+            max={60}
+            value={timer.pomodoro.long}
+            onCommit={(val) =>
+              updateSettings.mutate({
+                pomodoro: { ...timer.pomodoro, long: val },
+              })
+            }
+          />
+          <PomodoroNumberField
+            id="pom-cycles"
+            label="Siklus"
+            min={1}
+            max={10}
+            value={timer.pomodoro.cycles}
+            onCommit={(val) =>
+              updateSettings.mutate({
+                pomodoro: { ...timer.pomodoro, cycles: val },
+              })
+            }
+          />
         </CardContent>
       </Card>
+    </div>
+  );
+}
+
+function PomodoroNumberField({
+  id,
+  label,
+  min,
+  max,
+  value,
+  onCommit,
+}: {
+  id: string;
+  label: string;
+  min: number;
+  max: number;
+  value: number;
+  onCommit: (nextValue: number) => void;
+}) {
+  const [editing, setEditing] = React.useState(false);
+  const [draft, setDraft] = React.useState(String(value));
+
+  const commit = () => {
+    setEditing(false);
+    const parsed = Number(draft);
+    if (!draft.trim() || Number.isNaN(parsed)) {
+      setDraft(String(value));
+      return;
+    }
+    const clamped = Math.min(max, Math.max(min, Math.round(parsed)));
+    setDraft(String(clamped));
+    if (clamped !== value) {
+      onCommit(clamped);
+    }
+  };
+
+  return (
+    <div className="space-y-1">
+      <Label htmlFor={id}>{label}</Label>
+      <Input
+        id={id}
+        type="number"
+        min={min}
+        max={max}
+        value={editing ? draft : String(value)}
+        onFocus={() => {
+          setDraft(String(value));
+          setEditing(true);
+        }}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.currentTarget.blur();
+          }
+        }}
+      />
     </div>
   );
 }

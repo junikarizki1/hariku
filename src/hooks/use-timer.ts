@@ -248,15 +248,16 @@ export function useTimer() {
 
   const reset = () => {
     completedLockRef.current = null;
+    if (!activeTimer) return;
     clearTimer.mutate();
   };
 
   const skip = () => {
     completedLockRef.current = null;
     const next: FocusKind = selectedKind === "focus" ? "short_break" : "focus";
-    clearTimer.mutate(undefined, {
-      onSuccess: () => setLocalKind(next),
-    });
+    setLocalKind(next);
+    if (!activeTimer) return;
+    clearTimer.mutate();
   };
 
   return {

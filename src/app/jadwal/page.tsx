@@ -41,6 +41,7 @@ import { useSettings } from "@/lib/queries/use-settings";
 import { useTasks } from "@/lib/queries/use-tasks";
 import { useAppState } from "@/components/providers/app-state-provider";
 import { EventFormDialog } from "@/components/calendar/event-form-dialog";
+import { TaskFormDialog } from "@/components/tasks/task-form-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -77,6 +78,8 @@ export default function SchedulePage() {
   const [defaultCreateDate, setDefaultCreateDate] = React.useState<
     string | undefined
   >(undefined);
+  const [editingTask, setEditingTask] = React.useState<Task | null>(null);
+  const [taskDialogOpen, setTaskDialogOpen] = React.useState(false);
 
   const timezone = settings?.timezone ?? "Asia/Jakarta";
   const timeFormat = settings?.time_format ?? "24h";
@@ -377,16 +380,21 @@ export default function SchedulePage() {
                     })}
 
                     {dayTasks.map((t) => (
-                      <div
+                      <button
                         key={t.id}
-                        className="flex items-center gap-2 rounded-lg border border-dashed border-border bg-muted/40 px-3 py-2 text-xs"
+                        type="button"
+                        onClick={() => {
+                          setEditingTask(t);
+                          setTaskDialogOpen(true);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg border border-dashed border-border bg-muted/40 px-3 py-2 text-left text-xs hover:border-primary/50 transition-colors cursor-pointer"
                       >
                         <CheckSquare className="h-3.5 w-3.5 text-primary shrink-0" />
                         <span className="font-medium flex-1 truncate">{t.title}</span>
                         <Badge variant="outline" className="text-[10px]">
                           Tugas P{t.priority}
                         </Badge>
-                      </div>
+                      </button>
                     ))}
                   </div>
                 </Card>
@@ -474,14 +482,19 @@ export default function SchedulePage() {
                     })}
 
                     {dayTasks.slice(0, 2).map((t) => (
-                      <div
+                      <button
                         key={t.id}
-                        onClick={(e) => e.stopPropagation()}
-                        className="truncate rounded border border-dashed border-primary/40 bg-primary/5 px-1.5 py-0.5 text-[10px] text-foreground"
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setEditingTask(t);
+                          setTaskDialogOpen(true);
+                        }}
+                        className="block w-full truncate rounded border border-dashed border-primary/40 bg-primary/5 px-1.5 py-0.5 text-left text-[10px] text-foreground hover:bg-primary/15 cursor-pointer"
                         title={`Tugas: ${t.title}`}
                       >
                         ✓ {t.title}
-                      </div>
+                      </button>
                     ))}
 
                     {dayOccs.length + dayTasks.length > 4 && (
@@ -504,6 +517,12 @@ export default function SchedulePage() {
         occurrenceDate={editingOccDate}
         defaultDate={defaultCreateDate}
         defaultAreaId={selectedAreaId !== "all" ? selectedAreaId : null}
+      />
+
+      <TaskFormDialog
+        open={taskDialogOpen}
+        onOpenChange={setTaskDialogOpen}
+        task={editingTask}
       />
     </div>
   );

@@ -9,6 +9,15 @@ export interface SyncWriteParams {
   onConflict?: string;
 }
 
+function isNetworkFailure(err: unknown): boolean {
+  if (typeof navigator !== "undefined" && !navigator.onLine) return true;
+  if (err instanceof TypeError) return true;
+  if (err instanceof Error && /failed to fetch|networkerror|load failed/i.test(err.message)) {
+    return true;
+  }
+  return false;
+}
+
 export async function syncWrite(params: SyncWriteParams): Promise<void> {
   const supabase = createClient();
   if (!supabase) {
@@ -16,8 +25,35 @@ export async function syncWrite(params: SyncWriteParams): Promise<void> {
     return;
   }
 
+  // Pastikan payload/match tidak mengirim "local-user" ke kolom uuid Supabase
+  let payload = params.payload;
+  let match = params.match;
+
+  if (payload.user_id === "local-user" || match?.user_id === "local-user") {
+    const { data } = await supabase.auth.getSession();
+    const realUserId = data.session?.user?.id;
+    if (!realUserId) {
+      // Pengguna dalam mode pratinjau lokal tanpa sesi Supabase
+      return;
+    }
+    if (payload.user_id === "local-user") {
+      payload = { ...payload, user_id: realUserId };
+    }
+    if (match?.user_id === "local-user") {
+      match = { ...match, user_id: realUserId };
+    }
+  } else {
+    // Cek apakah sesi tersedia; jika Supabase dikonfigurasi tapi user tidak login (pratinjau lokal), lewati remote write
+    const { data } = await supabase.auth.getSession();
+    if (!data.session?.user) {
+      return;
+    }
+  }
+
+  const normalizedParams: SyncWriteParams = { ...params, payload, match };
+
   if (typeof navigator !== "undefined" && !navigator.onLine) {
-    await enqueueOfflineMutation(params);
+    await enqueueOfflineMutation(normalizedParams);
     return;
   }
 
@@ -25,20 +61,20 @@ export async function syncWrite(params: SyncWriteParams): Promise<void> {
     let error: { message: string } | null = null;
 
     if (params.op === "insert") {
-      const res = await supabase.from(params.table).insert(params.payload);
+      const res = await supabase.from(params.table).insert(payload);
       error = res.error;
     } else if (params.op === "upsert") {
       const res = await supabase
         .from(params.table)
         .upsert(
-          params.payload,
+          payload,
           params.onConflict ? { onConflict: params.onConflict } : undefined,
         );
       error = res.error;
     } else if (params.op === "update") {
-      let query = supabase.from(params.table).update(params.payload);
-      if (params.match) {
-        for (const [k, v] of Object.entries(params.match)) {
+      let query = supabase.from(params.table).update(payload);
+      if (match) {
+        for (const [k, v] of Object.entries(match)) {
           query = query.eq(k, v);
         }
       }
@@ -46,8 +82,8 @@ export async function syncWrite(params: SyncWriteParams): Promise<void> {
       error = res.error;
     } else if (params.op === "delete") {
       let query = supabase.from(params.table).delete();
-      if (params.match) {
-        for (const [k, v] of Object.entries(params.match)) {
+      if (match) {
+        for (const [k, v] of Object.entries(match)) {
           query = query.eq(k, v);
         }
       }
@@ -56,16 +92,15 @@ export async function syncWrite(params: SyncWriteParams): Promise<void> {
     }
 
     if (error) {
-      // Jika gagal karena jaringan terputus di tengah jalan, masukkan ke antrean
-      if (typeof navigator !== "undefined" && !navigator.onLine) {
-        await enqueueOfflineMutation(params);
+      if (isNetworkFailure(new Error(error.message))) {
+        await enqueueOfflineMutation(normalizedParams);
         return;
       }
       throw new Error(error.message);
     }
   } catch (err) {
-    if (typeof navigator !== "undefined" && !navigator.onLine) {
-      await enqueueOfflineMutation(params);
+    if (isNetworkFailure(err)) {
+      await enqueueOfflineMutation(normalizedParams);
       return;
     }
     throw err;

@@ -96,14 +96,16 @@ function TaskFormBody({
           task.due_at && task.due_has_time
             ? formatInTimeZone(new Date(task.due_at), timezone, "HH:mm")
             : "",
-        labelsText: task.labels.join(", "),
+        labelsText: (task.labels ?? []).join(", "),
         repeatFreq: detectSimpleFreq(task.rrule) as
           | "NONE"
           | "DAILY"
           | "WEEKLY"
           | "MONTHLY",
         reminderMinutes:
-          task.reminder_offsets.length > 0 ? String(task.reminder_offsets[0]) : "",
+          (task.reminder_offsets ?? []).length > 0
+            ? String(task.reminder_offsets[0])
+            : "",
       }
     : {
         title: "",

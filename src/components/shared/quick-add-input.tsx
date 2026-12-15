@@ -19,12 +19,14 @@ export function QuickAddInput({
   placeholder = "Tambah cepat: ketik tugas, atau n: catatan, e: jadwal (Enter)",
   onCreated,
   autoFocus = false,
+  defaultText = "",
 }: {
   placeholder?: string;
   onCreated?: () => void;
   autoFocus?: boolean;
+  defaultText?: string;
 }) {
-  const [text, setText] = React.useState("");
+  const [text, setText] = React.useState(defaultText);
   const { data: areas = [] } = useAreas();
   const { data: settings } = useSettings();
   const { selectedAreaId } = useAppState();

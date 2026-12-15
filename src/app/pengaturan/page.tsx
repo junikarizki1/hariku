@@ -3,6 +3,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
+import { del } from "idb-keyval";
 import {
   Bell,
   BellOff,
@@ -24,18 +25,35 @@ import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import { usePwaInstall } from "@/hooks/use-pwa-install";
 import {
+  getActiveServiceWorkerRegistration,
   isIOSStandaloneNeeded,
   isPushSupported,
   subscribePush,
   unsubscribePush,
 } from "@/lib/push-client";
-import { useAreas, useCreateArea, useDeleteArea, useUpdateArea } from "@/lib/queries/use-areas";
-import { useEvents } from "@/lib/queries/use-events";
+import {
+  getAreasQueryKey,
+  useAreas,
+  useCreateArea,
+  useDeleteArea,
+  useUpdateArea,
+} from "@/lib/queries/use-areas";
+import { getEventsQueryKey, useEvents } from "@/lib/queries/use-events";
 import { useFocusSessions } from "@/lib/queries/use-focus";
-import { useHabitLogs, useHabits } from "@/lib/queries/use-habits";
-import { useNotes } from "@/lib/queries/use-notes";
+import {
+  getHabitLogsQueryKey,
+  getHabitsQueryKey,
+  useHabitLogs,
+  useHabits,
+} from "@/lib/queries/use-habits";
+import { getNotesQueryKey, useNotes } from "@/lib/queries/use-notes";
 import { useSettings, useUpdateSettings } from "@/lib/queries/use-settings";
-import { useSubtasks, useTasks } from "@/lib/queries/use-tasks";
+import {
+  getSubtasksQueryKey,
+  getTasksQueryKey,
+  useSubtasks,
+  useTasks,
+} from "@/lib/queries/use-tasks";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -73,7 +91,7 @@ function downloadBlob(filename: string, content: string, mimeType: string) {
 export default function SettingsPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { user, userId } = useAuth();
+  const { user, userId, isCloudMode } = useAuth();
   const { canInstall, isInstalled, promptInstall } = usePwaInstall();
 
   const { data: settings } = useSettings();
@@ -95,6 +113,7 @@ export default function SettingsPage() {
   const [newAreaColor, setNewAreaColor] = React.useState(AREA_COLORS[0]);
   const [pushActive, setPushActive] = React.useState(false);
   const [pushLoading, setPushLoading] = React.useState(false);
+  const [testingPush, setTestingPush] = React.useState(false);
   const iosGuide = React.useSyncExternalStore(
     () => () => {},
     () => isIOSStandaloneNeeded(),
@@ -108,8 +127,8 @@ export default function SettingsPage() {
 
   React.useEffect(() => {
     if (isPushSupported()) {
-      navigator.serviceWorker.ready
-        .then((reg) => reg.pushManager.getSubscription())
+      getActiveServiceWorkerRegistration(1500)
+        .then((reg) => reg?.pushManager.getSubscription() ?? null)
         .then((sub) => setPushActive(Boolean(sub)))
         .catch(() => setPushActive(false));
     }
@@ -153,18 +172,27 @@ export default function SettingsPage() {
           toast.error(res.reason ?? "Gagal mengaktifkan notifikasi");
         }
       }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal memproses notifikasi");
     } finally {
       setPushLoading(false);
     }
   };
 
   const handleTestPush = async () => {
-    const res = await fetch("/api/push/test", { method: "POST" });
-    const data = (await res.json().catch(() => ({}))) as { error?: string; sent?: number };
-    if (!res.ok) {
-      toast.error(data.error ?? "Gagal mengirim uji notifikasi");
-    } else {
-      toast.success(`Uji notifikasi terkirim (${data.sent ?? 1} perangkat)`);
+    setTestingPush(true);
+    try {
+      const res = await fetch("/api/push/test", { method: "POST" });
+      const data = (await res.json().catch(() => ({}))) as { error?: string; sent?: number };
+      if (!res.ok) {
+        toast.error(data.error ?? "Gagal mengirim uji notifikasi");
+      } else {
+        toast.success(`Uji notifikasi terkirim (${data.sent ?? 1} perangkat)`);
+      }
+    } catch {
+      toast.error("Gagal terhubung ke server untuk menguji notifikasi");
+    } finally {
+      setTestingPush(false);
     }
   };
 
@@ -234,16 +262,29 @@ export default function SettingsPage() {
           ...(row as Record<string, unknown>),
           user_id: userId,
         }));
-        if (supabase && user) {
+        if (isCloudMode && supabase && user) {
           const { error } = await supabase
             .from(table)
             .upsert(normalized, { onConflict: "id" });
           if (error) throw error;
+        } else {
+          const keyByTable: Record<(typeof tables)[number], readonly unknown[]> = {
+            areas: getAreasQueryKey(userId),
+            tasks: getTasksQueryKey(userId),
+            subtasks: getSubtasksQueryKey(userId),
+            events: getEventsQueryKey(userId),
+            notes: getNotesQueryKey(userId),
+            habits: getHabitsQueryKey(userId),
+            habit_logs: getHabitLogsQueryKey(userId),
+          };
+          queryClient.setQueryData(keyByTable[table], normalized);
         }
         importedCount += normalized.length;
       }
 
-      await queryClient.invalidateQueries();
+      if (isCloudMode) {
+        await queryClient.invalidateQueries();
+      }
       toast.success(`Impor selesai (${importedCount} item diproses)`);
     } catch (err) {
       toast.error(
@@ -274,6 +315,12 @@ export default function SettingsPage() {
   const handleSignOut = async () => {
     const supabase = createClient();
     if (supabase) await supabase.auth.signOut();
+    queryClient.clear();
+    try {
+      await del("hariku_rq_cache_v1");
+    } catch {
+      // Abaikan
+    }
     router.replace("/login");
     router.refresh();
   };
@@ -416,7 +463,7 @@ export default function SettingsPage() {
             </Button>
 
             {pushActive && (
-              <Button variant="secondary" onClick={handleTestPush}>
+              <Button variant="secondary" onClick={handleTestPush} disabled={testingPush}>
                 Uji Notifikasi
               </Button>
             )}
@@ -471,10 +518,18 @@ export default function SettingsPage() {
                   <input
                     aria-label={`Ubah nama area ${area.name}`}
                     defaultValue={area.name}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.currentTarget.blur();
+                      }
+                    }}
                     onBlur={(e) => {
                       const val = e.target.value.trim();
                       if (val && val !== area.name) {
-                        updateArea.mutate({ id: area.id, name: val });
+                        updateArea.mutate(
+                          { id: area.id, name: val },
+                          { onSuccess: () => toast.success("Nama area diperbarui") },
+                        );
                       }
                     }}
                     className="bg-transparent text-sm font-medium outline-none focus:underline w-full"

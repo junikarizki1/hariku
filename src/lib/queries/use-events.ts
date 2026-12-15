@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { createClient } from "@/lib/supabase/client";
 import { syncWrite } from "./mutate";
 import { useAuth } from "@/hooks/use-auth";
@@ -9,13 +10,30 @@ import type { CalendarEvent } from "@/types/database";
 
 export const EVENTS_QUERY_KEY = ["events"] as const;
 
+export function getEventsQueryKey(userId: string) {
+  return ["events", userId] as const;
+}
+
+function shouldInvalidateRemote(isCloudMode: boolean): boolean {
+  return (
+    isCloudMode &&
+    (typeof navigator === "undefined" || navigator.onLine)
+  );
+}
+
 export function useEvents() {
-  const { user } = useAuth();
+  const { user, userId, loading, isCloudMode } = useAuth();
+  const queryClient = useQueryClient();
+  const queryKey = getEventsQueryKey(userId);
+
   return useQuery({
-    queryKey: EVENTS_QUERY_KEY,
+    queryKey,
+    enabled: !loading,
     queryFn: async (): Promise<CalendarEvent[]> => {
       const supabase = createClient();
-      if (!supabase || !user) return [];
+      if (!isCloudMode || !supabase || !user) {
+        return queryClient.getQueryData<CalendarEvent[]>(queryKey) ?? [];
+      }
       const { data, error } = await supabase
         .from("events")
         .select("*")
@@ -43,13 +61,15 @@ export interface CreateEventInput {
 
 export function useCreateEvent() {
   const queryClient = useQueryClient();
-  const { userId } = useAuth();
+  const { userId, isCloudMode } = useAuth();
+  const queryKey = getEventsQueryKey(userId);
 
-  return useMutation({
-    mutationFn: async (input: CreateEventInput) => {
+  const mutation = useMutation({
+    mutationFn: async (input: CreateEventInput & { id: string }) => {
       const now = new Date().toISOString();
-      const ev: CalendarEvent = {
-        id: input.id ?? generateId(),
+      const existing = queryClient.getQueryData<CalendarEvent[]>(queryKey) ?? [];
+      const ev: CalendarEvent = existing.find((e) => e.id === input.id) ?? {
+        id: input.id,
         user_id: userId,
         area_id: input.area_id ?? null,
         title: input.title.trim(),
@@ -76,11 +96,11 @@ export function useCreateEvent() {
       return ev;
     },
     onMutate: async (input) => {
-      await queryClient.cancelQueries({ queryKey: EVENTS_QUERY_KEY });
-      const prev = queryClient.getQueryData<CalendarEvent[]>(EVENTS_QUERY_KEY) ?? [];
+      await queryClient.cancelQueries({ queryKey });
+      const prev = queryClient.getQueryData<CalendarEvent[]>(queryKey) ?? [];
       const now = new Date().toISOString();
       const optimistic: CalendarEvent = {
-        id: input.id ?? generateId(),
+        id: input.id,
         user_id: userId,
         area_id: input.area_id ?? null,
         title: input.title.trim(),
@@ -99,20 +119,37 @@ export function useCreateEvent() {
         updated_at: now,
         deleted_at: null,
       };
-      queryClient.setQueryData<CalendarEvent[]>(EVENTS_QUERY_KEY, [...prev, optimistic]);
+      queryClient.setQueryData<CalendarEvent[]>(queryKey, [...prev, optimistic]);
       return { prev };
     },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.prev) queryClient.setQueryData(EVENTS_QUERY_KEY, ctx.prev);
+    onError: (err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(queryKey, ctx.prev);
+      toast.error(err instanceof Error ? err.message : "Gagal menyimpan jadwal");
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: EVENTS_QUERY_KEY });
+      if (shouldInvalidateRemote(isCloudMode)) {
+        queryClient.invalidateQueries({ queryKey });
+      }
     },
   });
+
+  return {
+    ...mutation,
+    mutate: (
+      input: CreateEventInput,
+      options?: Parameters<typeof mutation.mutate>[1],
+    ) => mutation.mutate({ ...input, id: input.id ?? generateId() }, options),
+    mutateAsync: (
+      input: CreateEventInput,
+      options?: Parameters<typeof mutation.mutateAsync>[1],
+    ) => mutation.mutateAsync({ ...input, id: input.id ?? generateId() }, options),
+  };
 }
 
 export function useUpdateEvent() {
   const queryClient = useQueryClient();
+  const { userId, isCloudMode } = useAuth();
+  const queryKey = getEventsQueryKey(userId);
 
   return useMutation({
     mutationFn: async (
@@ -130,26 +167,31 @@ export function useUpdateEvent() {
       });
     },
     onMutate: async (input) => {
-      await queryClient.cancelQueries({ queryKey: EVENTS_QUERY_KEY });
-      const prev = queryClient.getQueryData<CalendarEvent[]>(EVENTS_QUERY_KEY) ?? [];
+      await queryClient.cancelQueries({ queryKey });
+      const prev = queryClient.getQueryData<CalendarEvent[]>(queryKey) ?? [];
       const now = new Date().toISOString();
       queryClient.setQueryData<CalendarEvent[]>(
-        EVENTS_QUERY_KEY,
+        queryKey,
         prev.map((e) => (e.id === input.id ? { ...e, ...input, updated_at: now } : e)),
       );
       return { prev };
     },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.prev) queryClient.setQueryData(EVENTS_QUERY_KEY, ctx.prev);
+    onError: (err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(queryKey, ctx.prev);
+      toast.error(err instanceof Error ? err.message : "Gagal memperbarui jadwal");
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: EVENTS_QUERY_KEY });
+      if (shouldInvalidateRemote(isCloudMode)) {
+        queryClient.invalidateQueries({ queryKey });
+      }
     },
   });
 }
 
 export function useDeleteEvent() {
   const queryClient = useQueryClient();
+  const { userId, isCloudMode } = useAuth();
+  const queryKey = getEventsQueryKey(userId);
 
   return useMutation({
     mutationFn: async (id: string) => {
@@ -162,19 +204,22 @@ export function useDeleteEvent() {
       });
     },
     onMutate: async (id) => {
-      await queryClient.cancelQueries({ queryKey: EVENTS_QUERY_KEY });
-      const prev = queryClient.getQueryData<CalendarEvent[]>(EVENTS_QUERY_KEY) ?? [];
+      await queryClient.cancelQueries({ queryKey });
+      const prev = queryClient.getQueryData<CalendarEvent[]>(queryKey) ?? [];
       queryClient.setQueryData<CalendarEvent[]>(
-        EVENTS_QUERY_KEY,
+        queryKey,
         prev.filter((e) => e.id !== id),
       );
       return { prev };
     },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.prev) queryClient.setQueryData(EVENTS_QUERY_KEY, ctx.prev);
+    onError: (err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(queryKey, ctx.prev);
+      toast.error(err instanceof Error ? err.message : "Gagal menghapus jadwal");
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: EVENTS_QUERY_KEY });
+      if (shouldInvalidateRemote(isCloudMode)) {
+        queryClient.invalidateQueries({ queryKey });
+      }
     },
   });
 }

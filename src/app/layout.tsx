@@ -3,6 +3,7 @@ import { Inter } from "next/font/google";
 import { Toaster } from "sonner";
 import { ThemeProvider } from "@/components/providers/theme-provider";
 import { QueryProvider } from "@/components/providers/query-provider";
+import { AuthProvider } from "@/components/providers/auth-provider";
 import { ShellGate } from "@/components/shared/shell-gate";
 import "./globals.css";
 
@@ -57,15 +58,17 @@ export default function RootLayout({
       <body className="min-h-full bg-background text-foreground">
         <ThemeProvider>
           <QueryProvider>
-            <ShellGate>{children}</ShellGate>
-            <Toaster
-              position="bottom-right"
-              richColors
-              closeButton
-              toastOptions={{
-                duration: 4000,
-              }}
-            />
+            <AuthProvider>
+              <ShellGate>{children}</ShellGate>
+              <Toaster
+                position="bottom-right"
+                richColors
+                closeButton
+                toastOptions={{
+                  duration: 4000,
+                }}
+              />
+            </AuthProvider>
           </QueryProvider>
         </ThemeProvider>
       </body>
