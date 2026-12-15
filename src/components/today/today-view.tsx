@@ -56,7 +56,7 @@ const subscribeStorage = (cb: () => void) => {
   return () => window.removeEventListener("storage", cb);
 };
 
-export default function TodayPage() {
+export function TodayView() {
   const { data: tasks = [] } = useTasks();
   const { data: subtasks = [] } = useSubtasks();
   const { data: events = [] } = useEvents();
