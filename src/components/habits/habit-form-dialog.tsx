@@ -56,6 +56,7 @@ function HabitFormBody({
     0, 1, 2, 3, 4, 5, 6,
   ]);
   const [weeklyTarget, setWeeklyTarget] = React.useState("3");
+  const [reminderTime, setReminderTime] = React.useState("");
 
   const toggleDay = (d: number) => {
     setScheduleDays((prev) =>
@@ -84,6 +85,7 @@ function HabitFormBody({
           freqMode === "weekly"
             ? Math.max(1, Math.min(7, Number(weeklyTarget) || 3))
             : null,
+        reminder_time: reminderTime ? `${reminderTime}:00` : null,
       },
       {
         onSuccess: () => {
@@ -223,6 +225,16 @@ function HabitFormBody({
               <span className="text-sm text-muted-foreground">kali per minggu</span>
             </div>
           )}
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor="hab-reminder">Jam Pengingat (Opsional)</Label>
+          <Input
+            id="hab-reminder"
+            type="time"
+            value={reminderTime}
+            onChange={(e) => setReminderTime(e.target.value)}
+          />
         </div>
 
         <div className="space-y-1.5">

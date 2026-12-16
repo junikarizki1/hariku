@@ -27,6 +27,7 @@ import { SyncBadge } from "./sync-badge";
 import { ThemeToggle } from "./theme-toggle";
 import { QuickAddModal } from "./quick-add-modal";
 import { CommandPalette } from "./command-palette";
+import { FocusTopBar } from "./focus-top-bar";
 import { InAppReminderBanner } from "./in-app-reminder-banner";
 
 const DESKTOP_NAV = [
@@ -221,7 +222,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Konten Utama */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-border bg-background/85 px-3 sm:px-6 backdrop-blur-md">
+        <div className="sticky top-0 z-30">
+          <FocusTopBar />
+          <header className="flex h-14 items-center justify-between gap-2 border-b border-border bg-background/85 px-3 sm:px-6 backdrop-blur-md">
           <div className="flex items-center gap-2 min-w-0">
             <Link
               href="/"
@@ -274,14 +277,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </Button>
 
             <Link
-              href="/fokus"
-              className="md:hidden inline-flex h-11 w-11 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
-              aria-label="Timer Fokus"
-            >
-              <Timer className="h-4 w-4" />
-            </Link>
-
-            <Link
               href="/pengaturan"
               className="md:hidden inline-flex h-11 w-11 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
               aria-label="Pengaturan"
@@ -294,6 +289,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           </div>
         </header>
+        </div>
 
         <main className="flex-1 px-3 py-4 pb-24 sm:px-6 sm:py-6 md:pb-8 max-w-6xl w-full mx-auto">
           <InAppReminderBanner />
@@ -301,10 +297,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </main>
       </div>
 
-      {/* Bottom Tab Bar Mobile: 5 tab + tombol aksi cepat (+) di tengah */}
+      {/* Bottom Tab Bar Mobile: 6 tab + tombol aksi cepat (+) pas di tengah */}
       <nav
         aria-label="Navigasi mobile"
-        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-6 items-center border-t border-border bg-card/95 px-1 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-7 items-center border-t border-border bg-card/95 px-0.5 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
       >
         <MobileTab href="/" label="Hari Ini" icon={Home} active={isActive("/")} />
         <MobileTab
@@ -341,6 +337,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           icon={Flame}
           active={isActive("/kebiasaan")}
         />
+        <MobileTab
+          href="/fokus"
+          label="Fokus"
+          icon={Timer}
+          active={isActive("/fokus")}
+        />
       </nav>
 
       <QuickAddModal />
@@ -365,12 +367,12 @@ function MobileTab({
       href={href}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "flex flex-col items-center justify-center gap-0.5 py-2 min-h-[52px] text-[11px] font-medium transition-colors",
+        "flex flex-col items-center justify-center gap-0.5 py-2 px-0.5 min-h-[52px] min-w-0 text-[10px] leading-tight font-medium transition-colors",
         active ? "text-primary" : "text-muted-foreground",
       )}
     >
-      <Icon className="h-5 w-5" />
-      <span>{label}</span>
+      <Icon className="h-5 w-5 shrink-0" />
+      <span className="truncate max-w-full">{label}</span>
     </Link>
   );
 }

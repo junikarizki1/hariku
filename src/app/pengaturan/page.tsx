@@ -19,11 +19,18 @@ import {
   Sun,
   Trash2,
   Upload,
+  UserRound,
 } from "lucide-react";
 import { toast } from "sonner";
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import { usePwaInstall } from "@/hooks/use-pwa-install";
+import {
+  notifyPermissionListeners,
+  requestNotificationPermission,
+  showAppNotification,
+} from "@/lib/notifications";
+import { useNotificationPermission } from "@/hooks/use-notification-permission";
 import {
   getActiveServiceWorkerRegistration,
   isIOSStandaloneNeeded,
@@ -47,7 +54,12 @@ import {
   useHabits,
 } from "@/lib/queries/use-habits";
 import { getNotesQueryKey, useNotes } from "@/lib/queries/use-notes";
-import { useSettings, useUpdateSettings } from "@/lib/queries/use-settings";
+import {
+  useProfileName,
+  useSettings,
+  useUpdateProfileName,
+  useUpdateSettings,
+} from "@/lib/queries/use-settings";
 import {
   getSubtasksQueryKey,
   getTasksQueryKey,
@@ -96,6 +108,10 @@ export default function SettingsPage() {
 
   const { data: settings } = useSettings();
   const updateSettings = useUpdateSettings();
+  const profileName = useProfileName();
+  const updateProfileName = useUpdateProfileName();
+  const [profileNameOverride, setProfileNameOverride] = React.useState<string | null>(null);
+  const profileNameValue = profileNameOverride ?? profileName;
   const { data: areas = [] } = useAreas();
   const createArea = useCreateArea();
   const updateArea = useUpdateArea();
@@ -114,6 +130,7 @@ export default function SettingsPage() {
   const [pushActive, setPushActive] = React.useState(false);
   const [pushLoading, setPushLoading] = React.useState(false);
   const [testingPush, setTestingPush] = React.useState(false);
+  const notifPermission = useNotificationPermission();
   const iosGuide = React.useSyncExternalStore(
     () => () => {},
     () => isIOSStandaloneNeeded(),
@@ -133,6 +150,18 @@ export default function SettingsPage() {
         .catch(() => setPushActive(false));
     }
   }, []);
+
+  const handleSaveProfileName = (e: React.FormEvent) => {
+    e.preventDefault();
+    updateProfileName.mutate(profileNameValue, {
+      onSuccess: (saved) => {
+        setProfileNameOverride(null);
+        toast.success(
+          saved ? `Nama profil disimpan sebagai "${saved}"` : "Nama profil dihapus",
+        );
+      },
+    });
+  };
 
   const allNoteTags = React.useMemo(() => {
     const counts = new Map<string, number>();
@@ -156,6 +185,38 @@ export default function SettingsPage() {
     );
   };
 
+  const handleEnableLocalNotification = async () => {
+    const res = await requestNotificationPermission();
+    if (res === "granted") {
+      toast.success("Izin notifikasi perangkat diaktifkan");
+      await showAppNotification("Notifikasi Hariku Aktif", {
+        body: "Pengingat jadwal, tugas, kebiasaan, dan timer fokus siap tampil di perangkat ini.",
+        tag: "hariku-local-ready",
+        url: "/pengaturan",
+      });
+    } else if (res === "denied") {
+      toast.error(
+        "Izin notifikasi diblokir browser. Buka pengaturan situs di browser untuk mengizinkan.",
+      );
+    } else if (res === "unsupported") {
+      toast.error("Browser ini belum mendukung Notification API.");
+    }
+  };
+
+  const handleTestLocalNotification = async () => {
+    const ok = await showAppNotification("Uji Notifikasi Hariku", {
+      body: "Notifikasi perangkat berfungsi! Timer fokus & pengingat akan muncul seperti ini.",
+      tag: "hariku-local-test",
+      url: "/fokus",
+      renotify: true,
+    });
+    if (ok) {
+      toast.success("Notifikasi uji dikirim ke perangkat ini");
+    } else {
+      toast.error("Pastikan izin notifikasi sudah diaktifkan terlebih dahulu");
+    }
+  };
+
   const handleTogglePush = async () => {
     setPushLoading(true);
     try {
@@ -165,6 +226,7 @@ export default function SettingsPage() {
         toast.success("Notifikasi Web Push dinonaktifkan");
       } else {
         const res = await subscribePush();
+        notifyPermissionListeners();
         if (res.ok) {
           setPushActive(true);
           toast.success("Notifikasi Web Push diaktifkan");
@@ -356,11 +418,49 @@ export default function SettingsPage() {
   return (
     <div className="space-y-6 max-w-3xl">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Pengaturan</h1>
+        <h1 className="text-2xl font-bold tracking-tight">Pengaturan & Profil</h1>
         <p className="text-sm text-muted-foreground">
-          Tema, zona waktu, notifikasi Web Push, ekspor/impor data, dan akun.
+          Profil pengguna, tema, zona waktu, notifikasi, ekspor/impor data, dan akun.
         </p>
       </div>
+
+      {/* Profil Pengguna */}
+      <Card id="profil">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <UserRound className="h-4 w-4 text-primary" />
+            Profil Pengguna
+          </CardTitle>
+          <CardDescription>
+            Nama Anda akan ditampilkan di sapaan halaman Hari Ini.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleSaveProfileName} className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="profile-name">Nama Panggilan / Nama Lengkap</Label>
+              <div className="flex flex-wrap gap-2">
+                <Input
+                  id="profile-name"
+                  value={profileNameValue}
+                  onChange={(e) => setProfileNameOverride(e.target.value)}
+                  placeholder="Contoh: Budi, Sari..."
+                  maxLength={60}
+                  className="flex-1 min-w-[200px]"
+                />
+                <Button type="submit" disabled={updateProfileName.isPending}>
+                  {updateProfileName.isPending ? "Menyimpan..." : "Simpan Profil"}
+                </Button>
+              </div>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {user
+                ? `Email akun: ${user.email}`
+                : "Mode pratinjau lokal — nama tersimpan di perangkat ini."}
+            </p>
+          </form>
+        </CardContent>
+      </Card>
 
       {/* Tema */}
       <Card>
@@ -442,13 +542,47 @@ export default function SettingsPage() {
       {/* Notifikasi & Pasang PWA */}
       <Card>
         <CardHeader>
-          <CardTitle>Notifikasi Pengingat & Aplikasi (PWA)</CardTitle>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle>Notifikasi Pengingat & Aplikasi (PWA)</CardTitle>
+            <Badge
+              variant={
+                notifPermission === "granted"
+                  ? "default"
+                  : notifPermission === "denied"
+                    ? "destructive"
+                    : "secondary"
+              }
+            >
+              {notifPermission === "granted"
+                ? "Izin Notifikasi Aktif"
+                : notifPermission === "denied"
+                  ? "Notifikasi Diblokir"
+                  : notifPermission === "unsupported"
+                    ? "Tidak Didukung"
+                    : "Belum Diizinkan"}
+            </Badge>
+          </div>
           <CardDescription>
-            Terima pengingat acara & tugas bahkan saat tab ditutup.
+            Aktifkan notifikasi untuk pengingat acara, tugas, kebiasaan, dan timer fokus di atas layar HP.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
+            {notifPermission !== "granted" ? (
+              <Button onClick={() => void handleEnableLocalNotification()}>
+                <Bell className="h-4 w-4" />
+                Izinkan Notifikasi Perangkat
+              </Button>
+            ) : (
+              <Button
+                variant="secondary"
+                onClick={() => void handleTestLocalNotification()}
+              >
+                <Bell className="h-4 w-4" />
+                Uji Notifikasi Perangkat
+              </Button>
+            )}
+
             <Button
               variant={pushActive ? "outline" : "default"}
               onClick={handleTogglePush}
@@ -464,7 +598,7 @@ export default function SettingsPage() {
 
             {pushActive && (
               <Button variant="secondary" onClick={handleTestPush} disabled={testingPush}>
-                Uji Notifikasi
+                Uji Notifikasi Server
               </Button>
             )}
 

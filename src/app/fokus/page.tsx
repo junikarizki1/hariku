@@ -4,7 +4,7 @@ import * as React from "react";
 import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { addDays, format, startOfWeek, subDays } from "date-fns";
-import { Pause, Play, RotateCcw, SkipForward } from "lucide-react";
+import { Bell, Pause, Play, RotateCcw, SkipForward } from "lucide-react";
 import {
   Bar,
   BarChart,
@@ -15,6 +15,11 @@ import {
 } from "recharts";
 import { toast } from "sonner";
 import { formatDurationCompact, getLocalDateKey } from "@/lib/time";
+import {
+  requestNotificationPermission,
+  syncFocusTimerToServiceWorker,
+} from "@/lib/notifications";
+import { useNotificationPermission } from "@/hooks/use-notification-permission";
 import { formatTimerClock, useTimer } from "@/hooks/use-timer";
 import { useAreas } from "@/lib/queries/use-areas";
 import { useFocusSessions } from "@/lib/queries/use-focus";
@@ -38,6 +43,30 @@ function FocusPageContent() {
   const { data: sessions = [] } = useFocusSessions();
   const { data: settings } = useSettings();
   const updateSettings = useUpdateSettings();
+  const notifPermission = useNotificationPermission();
+
+  const handleEnableTopTimerNotif = async () => {
+    const res = await requestNotificationPermission();
+    if (res === "granted") {
+      toast.success("Timer di layar atas HP (notifikasi) diaktifkan");
+      if (timer.activeTimer) {
+        void syncFocusTimerToServiceWorker({
+          kind: timer.activeTimer.kind,
+          started_at: timer.activeTimer.started_at,
+          planned_seconds: timer.activeTimer.planned_seconds,
+          paused_at: timer.activeTimer.paused_at,
+          paused_total_seconds: timer.activeTimer.paused_total_seconds,
+          taskTitle: timer.activeTaskTitle,
+          timeFormat: timer.timeFormat,
+          timezone: timer.timezone,
+        });
+      }
+    } else if (res === "denied") {
+      toast.error(
+        "Izin notifikasi ditolak. Aktifkan lewat pengaturan browser untuk melihat timer di atas layar.",
+      );
+    }
+  };
 
   React.useEffect(() => {
     if (initialTaskId && !timer.activeTimer) {
@@ -232,6 +261,34 @@ function FocusPageContent() {
               <RotateCcw className="h-4 w-4" />
             </Button>
           </div>
+
+          {notifPermission !== "unsupported" && (
+            <div className="flex flex-wrap items-center justify-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+              <Bell className="h-3.5 w-3.5 text-primary shrink-0" />
+              {notifPermission === "granted" ? (
+                <span>
+                  Timer layar atas HP aktif — tetap terlihat di bilah notifikasi saat keluar dari aplikasi.
+                </span>
+              ) : notifPermission === "denied" ? (
+                <span>
+                  Izin notifikasi diblokir browser. Aktifkan di pengaturan situs agar timer tampil di atas layar HP.
+                </span>
+              ) : (
+                <>
+                  <span>Tampilkan timer di atas layar HP saat keluar aplikasi:</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2.5 text-xs"
+                    onClick={() => void handleEnableTopTimerNotif()}
+                  >
+                    Aktifkan Notifikasi
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
         </div>
       </Card>
 

@@ -45,6 +45,16 @@ export function formatTimeDisplay(
   return formatInTimeZone(d, timezone, pattern, { locale: idLocale });
 }
 
+export function formatClockWithSeconds(
+  date: Date | string,
+  timezone: string = DEFAULT_TIMEZONE,
+  timeFormat: TimeFormat = "24h",
+): string {
+  const d = typeof date === "string" ? new Date(date) : date;
+  const pattern = timeFormat === "12h" ? "hh:mm:ss a" : "HH:mm:ss";
+  return formatInTimeZone(d, timezone, pattern, { locale: idLocale });
+}
+
 export function formatDateDisplay(
   date: Date | string,
   timezone: string = DEFAULT_TIMEZONE,
@@ -121,12 +131,16 @@ export function isTaskOverdue(
 export function getGreetingByHour(
   date: Date = new Date(),
   timezone: string = DEFAULT_TIMEZONE,
+  name?: string | null,
 ): string {
   const hour = Number(formatInTimeZone(date, timezone, "H"));
-  if (hour >= 4 && hour < 11) return "Selamat pagi";
-  if (hour >= 11 && hour < 15) return "Selamat siang";
-  if (hour >= 15 && hour < 18) return "Selamat sore";
-  return "Selamat malam";
+  let greeting = "Selamat malam";
+  if (hour >= 4 && hour < 11) greeting = "Selamat pagi";
+  else if (hour >= 11 && hour < 15) greeting = "Selamat siang";
+  else if (hour >= 15 && hour < 18) greeting = "Selamat sore";
+
+  const cleanName = name?.trim();
+  return cleanName ? `${greeting}, ${cleanName}` : greeting;
 }
 
 export function formatDurationCompact(totalSeconds: number): string {

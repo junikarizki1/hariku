@@ -5,6 +5,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "@/components/providers/theme-provider";
 import { AuthProvider } from "@/components/providers/auth-provider";
 import { AppStateProvider } from "@/components/providers/app-state-provider";
+import { AppShell } from "@/components/shared/app-shell";
+import { TodayView } from "@/components/today/today-view";
 import TasksPage from "@/app/tugas/page";
 import NotesPage from "@/app/catatan/page";
 import HabitsPage from "@/app/kebiasaan/page";
@@ -179,5 +181,73 @@ describe("Interaksi tombol seluruh halaman (mode lokal/offline)", () => {
     await waitFor(() => {
       expect(pushBtn).not.toBeDisabled();
     });
+  });
+
+  it("SettingsPage & TodayView: user dapat mengisi nama profil, jam tampil di samping tanggal, dan sapaan menyertakan nama", async () => {
+    localStorage.clear();
+    const user = userEvent.setup();
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+
+    const renderShared = (ui: React.ReactElement) =>
+      render(
+        <ThemeProvider>
+          <QueryClientProvider client={client}>
+            <AuthProvider>
+              <AppStateProvider>{ui}</AppStateProvider>
+            </AuthProvider>
+          </QueryClientProvider>
+        </ThemeProvider>,
+      );
+
+    const settingsView = renderShared(<SettingsPage />);
+    const nameInput = screen.getByLabelText("Nama Panggilan / Nama Lengkap");
+    await user.clear(nameInput);
+    await user.type(nameInput, "Sari");
+    await user.click(screen.getByRole("button", { name: /Simpan Profil/i }));
+    settingsView.unmount();
+
+    renderShared(<TodayView />);
+    expect(
+      await screen.findByRole("heading", { name: /Selamat .*, Sari/i }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Jam saat ini")).toBeInTheDocument();
+  });
+
+  it("AppShell: menu Fokus berada di navigasi bawah sehingga tombol (+) tepat di tengah dan timer aktif tampil di atas", async () => {
+    const user = userEvent.setup();
+    renderAppPage(
+      <AppShell>
+        <FocusPage />
+      </AppShell>,
+    );
+
+    const mobileNav = screen.getByRole("navigation", { name: "Navigasi mobile" });
+    const navChildren = Array.from(mobileNav.children);
+    expect(navChildren).toHaveLength(7);
+    expect(navChildren[3]).toContainElement(
+      within(mobileNav).getByRole("button", { name: "Tambah cepat" }),
+    );
+    expect(within(mobileNav).getByRole("link", { name: "Fokus" })).toHaveAttribute(
+      "href",
+      "/fokus",
+    );
+
+    // Header atas tidak lagi memiliki ikon link /fokus
+    const header = document.querySelector("header");
+    expect(header).not.toBeNull();
+    expect(
+      within(header!).queryByRole("link", { name: "Timer Fokus" }),
+    ).not.toBeInTheDocument();
+
+    // Mulai timer fokus memunculkan bar timer aktif di bagian atas aplikasi
+    await user.click(screen.getByRole("button", { name: /Mulai Fokus/i }));
+    expect(
+      await screen.findByRole("status", { name: "Timer fokus aktif" }),
+    ).toBeInTheDocument();
   });
 });

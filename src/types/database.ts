@@ -148,6 +148,7 @@ export interface PomodoroSettings {
 
 export interface UserSettings {
   user_id: string;
+  display_name?: string | null;
   theme: ThemeMode;
   timezone: string;
   time_format: TimeFormat;

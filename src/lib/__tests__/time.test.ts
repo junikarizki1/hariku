@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  formatClockWithSeconds,
   formatDurationCompact,
   formatTimeDisplay,
   getDueBucket,
+  getGreetingByHour,
   getLocalDateKey,
   isTaskOverdue,
   zonedDateTimeToUtc,
@@ -51,5 +53,14 @@ describe("time utils", () => {
   it("memformat durasi ringkas", () => {
     expect(formatDurationCompact(5400)).toBe("1j 30m");
     expect(formatDurationCompact(1500)).toBe("25m");
+  });
+
+  it("memformat jam lengkap dengan detik dan menyertakan nama pada sapaan", () => {
+    const dt = new Date("2026-12-16T02:21:38.000Z"); // 09:21:38 WIB
+    expect(formatClockWithSeconds(dt, "Asia/Jakarta", "24h")).toBe("09:21:38");
+    expect(formatClockWithSeconds(dt, "Asia/Jakarta", "12h")).toMatch(/09:21:38/);
+    expect(getGreetingByHour(dt, "Asia/Jakarta")).toBe("Selamat pagi");
+    expect(getGreetingByHour(dt, "Asia/Jakarta", "Budi")).toBe("Selamat pagi, Budi");
+    expect(getGreetingByHour(dt, "Asia/Jakarta", "   ")).toBe("Selamat pagi");
   });
 });

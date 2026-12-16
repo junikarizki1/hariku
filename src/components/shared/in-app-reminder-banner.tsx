@@ -2,21 +2,51 @@
 
 import * as React from "react";
 import { Bell, X } from "lucide-react";
+import { showAppNotification } from "@/lib/notifications";
 import { useEvents } from "@/lib/queries/use-events";
+import { useHabits } from "@/lib/queries/use-habits";
 import { useTasks } from "@/lib/queries/use-tasks";
 import { useSettings } from "@/lib/queries/use-settings";
 import { expandEventOccurrences } from "@/lib/recurrence";
-import { formatTimeDisplay } from "@/lib/time";
-import type { CalendarEvent, Task } from "@/types/database";
+import { isHabitScheduledOnDate } from "@/lib/streak";
+import { formatTimeDisplay, getLocalDateKey, zonedDateTimeToUtc } from "@/lib/time";
+import type { CalendarEvent, Habit, Task } from "@/types/database";
 
 interface ActiveReminder {
   key: string;
   title: string;
   subtitle: string;
+  url: string;
 }
 
 const EMPTY_EVENTS: CalendarEvent[] = [];
 const EMPTY_TASKS: Task[] = [];
+const EMPTY_HABITS: Habit[] = [];
+const NOTIFIED_STORAGE_KEY = "hariku_notified_keys_v1";
+
+function loadNotifiedKeys(): Set<string> {
+  if (typeof window === "undefined") return new Set();
+  try {
+    const raw = sessionStorage.getItem(NOTIFIED_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function saveNotifiedKeys(keys: Set<string>) {
+  if (typeof window === "undefined") return;
+  try {
+    sessionStorage.setItem(
+      NOTIFIED_STORAGE_KEY,
+      JSON.stringify(Array.from(keys).slice(-50)),
+    );
+  } catch {
+    // Abaikan
+  }
+}
 
 function areRemindersEqual(a: ActiveReminder[], b: ActiveReminder[]): boolean {
   if (a.length !== b.length) return false;
@@ -35,22 +65,31 @@ function areRemindersEqual(a: ActiveReminder[], b: ActiveReminder[]): boolean {
 export function InAppReminderBanner() {
   const eventsQuery = useEvents();
   const tasksQuery = useTasks();
+  const habitsQuery = useHabits();
   const { data: settings } = useSettings();
   const events = eventsQuery.data ?? EMPTY_EVENTS;
   const tasks = tasksQuery.data ?? EMPTY_TASKS;
+  const habits = habitsQuery.data ?? EMPTY_HABITS;
 
   const [dismissed, setDismissed] = React.useState<Set<string>>(() => new Set());
   const [reminders, setReminders] = React.useState<ActiveReminder[]>([]);
+  const notifiedKeysRef = React.useRef<Set<string> | null>(null);
 
   const timezone = settings?.timezone ?? "Asia/Jakarta";
   const timeFormat = settings?.time_format ?? "24h";
 
   React.useEffect(() => {
+    if (!notifiedKeysRef.current) {
+      notifiedKeysRef.current = loadNotifiedKeys();
+    }
+
     const check = () => {
-      const now = Date.now();
+      const nowDate = new Date();
+      const now = nowDate.getTime();
       const rangeStart = new Date(now - 60 * 60 * 1000);
       const rangeEnd = new Date(now + 24 * 60 * 60 * 1000);
       const occs = expandEventOccurrences(events, rangeStart, rangeEnd);
+      const todayKey = getLocalDateKey(nowDate, timezone);
 
       const dueSoon: ActiveReminder[] = [];
 
@@ -69,6 +108,7 @@ export function InAppReminderBanner() {
                   timezone,
                   timeFormat,
                 )}`,
+                url: "/jadwal",
               });
             }
           }
@@ -94,10 +134,47 @@ export function InAppReminderBanner() {
                 key,
                 title: task.title,
                 subtitle: "Pengingat tenggat tugas",
+                url: "/tugas",
               });
             }
           }
         }
+      }
+
+      for (const habit of habits) {
+        if (habit.archived || !habit.reminder_time) continue;
+        if (!isHabitScheduledOnDate(habit, nowDate)) continue;
+        const hhmm = habit.reminder_time.slice(0, 5);
+        if (!/^\d{2}:\d{2}$/.test(hhmm)) continue;
+        const triggerMs = zonedDateTimeToUtc(todayKey, hhmm, timezone).getTime();
+        if (now >= triggerMs && now <= triggerMs + 5 * 60 * 1000) {
+          const key = `habit-${habit.id}-${todayKey}-${hhmm}`;
+          if (!dismissed.has(key)) {
+            dueSoon.push({
+              key,
+              title: habit.name,
+              subtitle: `Pengingat kebiasaan pukul ${hhmm}`,
+              url: "/kebiasaan",
+            });
+          }
+        }
+      }
+
+      const notified = notifiedKeysRef.current!;
+      let added = false;
+      for (const item of dueSoon) {
+        if (!notified.has(item.key)) {
+          notified.add(item.key);
+          added = true;
+          void showAppNotification(item.title, {
+            body: item.subtitle,
+            tag: item.key,
+            url: item.url,
+          });
+        }
+      }
+      if (added) {
+        saveNotifiedKeys(notified);
       }
 
       const next = dueSoon.slice(0, 2);
@@ -107,7 +184,7 @@ export function InAppReminderBanner() {
     check();
     const id = window.setInterval(check, 30_000);
     return () => window.clearInterval(id);
-  }, [events, tasks, dismissed, timezone, timeFormat]);
+  }, [events, tasks, habits, dismissed, timezone, timeFormat]);
 
   if (reminders.length === 0) return null;
 

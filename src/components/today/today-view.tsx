@@ -6,6 +6,7 @@ import { endOfDay, startOfDay } from "date-fns";
 import {
   ArrowRight,
   Calendar,
+  Clock,
   Download,
   Flame,
   NotebookPen,
@@ -14,10 +15,12 @@ import {
   Play,
   Plus,
   Timer,
+  UserRound,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
+  formatClockWithSeconds,
   formatDateDisplay,
   formatDurationCompact,
   formatTimeDisplay,
@@ -38,7 +41,7 @@ import {
   useUpsertHabitLog,
 } from "@/lib/queries/use-habits";
 import { getNoteDisplayTitle, useNotes } from "@/lib/queries/use-notes";
-import { useSettings } from "@/lib/queries/use-settings";
+import { useProfileName, useSettings } from "@/lib/queries/use-settings";
 import { useSubtasks, useTasks } from "@/lib/queries/use-tasks";
 import { useAppState } from "@/components/providers/app-state-provider";
 import { QuickAddInput } from "@/components/shared/quick-add-input";
@@ -56,6 +59,32 @@ const subscribeStorage = (cb: () => void) => {
   return () => window.removeEventListener("storage", cb);
 };
 
+function LiveClock({
+  timezone,
+  timeFormat,
+}: {
+  timezone: string;
+  timeFormat: "12h" | "24h";
+}) {
+  const [clockNow, setClockNow] = React.useState(() => new Date());
+
+  React.useEffect(() => {
+    const id = window.setInterval(() => setClockNow(new Date()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  return (
+    <span
+      suppressHydrationWarning
+      aria-label="Jam saat ini"
+      className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 font-mono text-xs font-semibold text-foreground tabular-nums"
+    >
+      <Clock className="h-3 w-3 text-primary" aria-hidden="true" />
+      {formatClockWithSeconds(clockNow, timezone, timeFormat)}
+    </span>
+  );
+}
+
 export function TodayView() {
   const { data: tasks = [] } = useTasks();
   const { data: subtasks = [] } = useSubtasks();
@@ -66,6 +95,7 @@ export function TodayView() {
   const { data: areas = [] } = useAreas();
   const { data: sessions = [] } = useFocusSessions();
   const { data: settings } = useSettings();
+  const displayName = useProfileName();
   const { selectedAreaId } = useAppState();
 
   const upsertHabitLog = useUpsertHabitLog();
@@ -207,18 +237,31 @@ export function TodayView() {
 
   return (
     <div className="space-y-6">
-      {/* Sapaan + tanggal + ringkasan */}
-      <div className="space-y-1">
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
-          {getGreetingByHour(now, timezone)}
-        </h1>
-        <p className="text-sm text-muted-foreground">
-          {formatDateDisplay(now, timezone)} ·{" "}
+      {/* Sapaan + tanggal & jam + ringkasan */}
+      <div className="space-y-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
+            {getGreetingByHour(now, timezone, displayName)}
+          </h1>
+          {!displayName && (
+            <Link
+              href="/pengaturan#profil"
+              className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2.5 py-1 text-xs text-muted-foreground hover:border-primary/40 hover:text-foreground transition-colors"
+            >
+              <UserRound className="h-3 w-3 text-primary" />
+              Isi nama di Profil
+            </Link>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
+          <span suppressHydrationWarning>{formatDateDisplay(now, timezone)}</span>
+          <LiveClock timezone={timezone} timeFormat={timeFormat} />
+          <span aria-hidden="true">·</span>
           <span className="font-medium text-foreground">
             {todayTasks.length} tugas, {todayOccurrences.length} acara,{" "}
             {uncheckedHabitsCount} kebiasaan belum selesai
           </span>
-        </p>
+        </div>
       </div>
 
       {/* Saran pasang PWA (sekali saja, tidak mengganggu) */}

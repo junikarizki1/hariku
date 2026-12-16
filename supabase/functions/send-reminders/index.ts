@@ -81,7 +81,7 @@ Deno.serve(async (req) => {
   }
 
   async function alreadyDelivered(
-    entityType: "event" | "task" | "habit",
+    entityType: "event" | "task" | "habit" | "focus",
     entityId: string,
     occurrenceAtIso: string,
     offsetMinutes: number,
@@ -99,7 +99,7 @@ Deno.serve(async (req) => {
 
   async function markDelivered(
     userId: string,
-    entityType: "event" | "task" | "habit",
+    entityType: "event" | "task" | "habit" | "focus",
     entityId: string,
     occurrenceAtIso: string,
     offsetMinutes: number,
@@ -203,6 +203,119 @@ Deno.serve(async (req) => {
             sentCount++;
           }
         }
+      }
+    }
+  }
+
+  // 3. Cek kebiasaan dengan reminder_time
+  const { data: habits } = await supabase
+    .from("habits")
+    .select("id, user_id, name, schedule_days, reminder_time")
+    .is("deleted_at", null)
+    .eq("archived", false)
+    .not("reminder_time", "is", null);
+
+  if (habits && habits.length > 0) {
+    const userIds = Array.from(new Set(habits.map((h) => h.user_id)));
+    const { data: settingsRows } = await supabase
+      .from("user_settings")
+      .select("user_id, timezone")
+      .in("user_id", userIds);
+    const tzByUser = new Map<string, string>();
+    for (const row of settingsRows ?? []) {
+      tzByUser.set(row.user_id, row.timezone || "Asia/Jakarta");
+    }
+
+    for (const habit of habits) {
+      const tz = tzByUser.get(habit.user_id) ?? "Asia/Jakarta";
+      const hhmm = String(habit.reminder_time).slice(0, 5);
+      if (!/^\d{2}:\d{2}$/.test(hhmm)) continue;
+
+      try {
+        const localParts = new Intl.DateTimeFormat("en-CA", {
+          timeZone: tz,
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: false,
+          weekday: "short",
+        }).formatToParts(now);
+        const getPart = (t: string) =>
+          localParts.find((p) => p.type === t)?.value ?? "";
+        const localTime = `${getPart("hour")}:${getPart("minute")}`;
+        const localDate = `${getPart("year")}-${getPart("month")}-${getPart("day")}`;
+        const weekdayMap: Record<string, number> = {
+          Sun: 0,
+          Mon: 1,
+          Tue: 2,
+          Wed: 3,
+          Thu: 4,
+          Fri: 5,
+          Sat: 6,
+        };
+        const dayIdx = weekdayMap[getPart("weekday")] ?? now.getDay();
+        const scheduledDays: number[] = habit.schedule_days ?? [0, 1, 2, 3, 4, 5, 6];
+        if (!scheduledDays.includes(dayIdx)) continue;
+
+        const [targetH, targetM] = hhmm.split(":").map(Number);
+        const [curH, curM] = localTime.split(":").map(Number);
+        const diffMins = curH * 60 + curM - (targetH * 60 + targetM);
+        if (diffMins >= 0 && diffMins <= 2) {
+          const occIso = new Date(`${localDate}T${hhmm}:00Z`).toISOString();
+          const delivered = await alreadyDelivered("habit", habit.id, occIso, 0);
+          if (delivered) {
+            skippedCount++;
+            continue;
+          }
+          const ok = await sendToUser(habit.user_id, {
+            title: "Pengingat Kebiasaan",
+            body: `${habit.name} (${hhmm})`,
+            url: "/kebiasaan",
+            tag: `habit-${habit.id}-${localDate}`,
+          });
+          if (ok) {
+            await markDelivered(habit.user_id, "habit", habit.id, occIso, 0);
+            sentCount++;
+          }
+        }
+      } catch {
+        // Abaikan jika zona waktu tidak valid
+      }
+    }
+  }
+
+  // 4. Cek timer fokus aktif yang baru selesai saat aplikasi ditutup
+  const { data: activeTimers } = await supabase
+    .from("active_timer")
+    .select("user_id, kind, started_at, planned_seconds, paused_total_seconds")
+    .is("paused_at", null);
+
+  for (const t of activeTimers ?? []) {
+    const endMs =
+      new Date(t.started_at).getTime() +
+      (t.planned_seconds + t.paused_total_seconds) * 1000;
+    if (endMs <= now.getTime() && endMs >= lookbackStart.getTime()) {
+      const endIso = new Date(endMs).toISOString();
+      const delivered = await alreadyDelivered("focus", t.user_id, endIso, 0);
+      if (delivered) {
+        skippedCount++;
+        continue;
+      }
+      const body =
+        t.kind === "focus"
+          ? "Sesi fokus selesai! Saatnya istirahat."
+          : "Waktu istirahat selesai! Siap fokus lagi.";
+      const ok = await sendToUser(t.user_id, {
+        title: "Hariku Timer",
+        body,
+        url: "/fokus",
+        tag: `focus-${t.user_id}-${endIso}`,
+      });
+      if (ok) {
+        await markDelivered(t.user_id, "focus", t.user_id, endIso, 0);
+        sentCount++;
       }
     }
   }

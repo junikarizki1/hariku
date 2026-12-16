@@ -3,6 +3,10 @@
 import * as React from "react";
 import { toast } from "sonner";
 import {
+  requestNotificationPermission,
+  showAppNotification,
+} from "@/lib/notifications";
+import {
   useActiveTimer,
   useClearActiveTimer,
   useFocusSessions,
@@ -15,6 +19,7 @@ import type { ActiveTimer, FocusKind, FocusSession, Task } from "@/types/databas
 
 const EMPTY_SESSIONS: FocusSession[] = [];
 const EMPTY_TASKS: Task[] = [];
+const completedLockKeys = new Set<string>();
 
 export function computeRemainingSeconds(
   timer: Pick<
@@ -87,10 +92,13 @@ export function useTimer() {
   const [localKind, setLocalKind] = React.useState<FocusKind>("focus");
   const [localTaskId, setLocalTaskId] = React.useState<string | null>(null);
   const [nowMs, setNowMs] = React.useState(() => Date.now());
-  const completedLockRef = React.useRef<string | null>(null);
 
   const selectedKind = activeTimer ? activeTimer.kind : localKind;
   const selectedTaskId = activeTimer ? activeTimer.task_id : localTaskId;
+  const activeTaskTitle = React.useMemo(
+    () => tasks.find((t) => t.id === selectedTaskId)?.title ?? null,
+    [tasks, selectedTaskId],
+  );
 
   const getPlannedForKind = React.useCallback(
     (kind: FocusKind) => {
@@ -149,8 +157,8 @@ export function useTimer() {
     if (remainingSeconds > 0) return;
 
     const lockKey = `${activeTimer.started_at}-${activeTimer.kind}`;
-    if (completedLockRef.current === lockKey) return;
-    completedLockRef.current = lockKey;
+    if (completedLockKeys.has(lockKey)) return;
+    completedLockKeys.add(lockKey);
 
     const linkedTask = tasks.find((t) => t.id === activeTimer.task_id);
     const finishedKind = activeTimer.kind;
@@ -186,13 +194,13 @@ export function useTimer() {
         : "Waktu istirahat selesai! Siap fokus lagi.";
     toast.success(message);
 
-    if (
-      typeof window !== "undefined" &&
-      "Notification" in window &&
-      Notification.permission === "granted"
-    ) {
-      new Notification("Hariku Timer", { body: message });
-    }
+    void showAppNotification("Hariku Timer", {
+      body: message,
+      tag: "hariku-focus-done",
+      url: "/fokus",
+      renotify: true,
+      requireInteraction: true,
+    });
   }, [
     activeTimer,
     remainingSeconds,
@@ -204,9 +212,10 @@ export function useTimer() {
   ]);
 
   const start = (kind: FocusKind = selectedKind, taskId: string | null = selectedTaskId) => {
-    completedLockRef.current = null;
+    completedLockKeys.clear();
     const now = new Date();
     setNowMs(now.getTime());
+    void requestNotificationPermission();
     upsertTimer.mutate({
       kind,
       task_id: taskId,
@@ -252,13 +261,13 @@ export function useTimer() {
   };
 
   const reset = () => {
-    completedLockRef.current = null;
+    completedLockKeys.clear();
     if (!activeTimer) return;
     clearTimer.mutate();
   };
 
   const skip = () => {
-    completedLockRef.current = null;
+    completedLockKeys.clear();
     const next: FocusKind = selectedKind === "focus" ? "short_break" : "focus";
     setLocalKind(next);
     if (!activeTimer) return;
@@ -267,6 +276,7 @@ export function useTimer() {
 
   return {
     activeTimer,
+    activeTaskTitle,
     selectedKind,
     setSelectedKind: setLocalKind,
     selectedTaskId,
@@ -276,6 +286,8 @@ export function useTimer() {
     isRunning,
     isPaused,
     pomodoro,
+    timezone: settings?.timezone ?? "Asia/Jakarta",
+    timeFormat: settings?.time_format ?? "24h",
     start,
     pause,
     resume,

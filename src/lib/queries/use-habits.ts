@@ -83,6 +83,7 @@ export interface CreateHabitInput {
   unit?: string | null;
   schedule_days?: number[];
   weekly_target?: number | null;
+  reminder_time?: string | null;
 }
 
 export function useCreateHabit() {
@@ -106,7 +107,7 @@ export function useCreateHabit() {
         unit: input.kind === "count" ? input.unit ?? "kali" : null,
         schedule_days: input.schedule_days ?? [0, 1, 2, 3, 4, 5, 6],
         weekly_target: input.weekly_target ?? null,
-        reminder_time: null,
+        reminder_time: input.reminder_time ?? null,
         archived: false,
         created_at: now,
         updated_at: now,
@@ -135,7 +136,7 @@ export function useCreateHabit() {
         unit: input.kind === "count" ? input.unit ?? "kali" : null,
         schedule_days: input.schedule_days ?? [0, 1, 2, 3, 4, 5, 6],
         weekly_target: input.weekly_target ?? null,
-        reminder_time: null,
+        reminder_time: input.reminder_time ?? null,
         archived: false,
         created_at: now,
         updated_at: now,
