@@ -15,6 +15,7 @@ import {
 } from "@/lib/queries/use-focus";
 import { useSettings } from "@/lib/queries/use-settings";
 import { useTasks } from "@/lib/queries/use-tasks";
+import { playNotificationSound, unlockAudio } from "@/lib/sound";
 import type { ActiveTimer, FocusKind, FocusSession, Task } from "@/types/database";
 
 const EMPTY_SESSIONS: FocusSession[] = [];
@@ -38,36 +39,23 @@ export function computeRemainingSeconds(
   return Math.max(0, timer.planned_seconds - elapsedSeconds);
 }
 
+function computeEndMs(
+  timer: Pick<
+    ActiveTimer,
+    "started_at" | "planned_seconds" | "paused_at" | "paused_total_seconds"
+  >,
+): number {
+  return (
+    new Date(timer.started_at).getTime() +
+    (timer.planned_seconds + timer.paused_total_seconds) * 1000
+  );
+}
+
 export function formatTimerClock(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
   const mins = Math.floor(s / 60);
   const secs = s % 60;
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
-}
-
-function playGentleChime() {
-  if (typeof window === "undefined") return;
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext })
-        .webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(528, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(660, ctx.currentTime + 0.25);
-    gain.gain.setValueAtTime(0.08, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.8);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.85);
-  } catch {
-    // Abaikan bila autoplay audio diblokir browser
-  }
 }
 
 export function useTimer() {
@@ -116,7 +104,8 @@ export function useTimer() {
     ? computeRemainingSeconds(activeTimer, nowMs)
     : getPlannedForKind(selectedKind);
 
-  // Interval 250ms + visibilitychange agar tetap akurat < 1 dtk setelah background
+  // Interval 250ms + timeout tepat di detik akhir + visibilitychange
+  // agar notifikasi selesai tepat waktu walau tab di latar belakang.
   React.useEffect(() => {
     if (!activeTimer || activeTimer.paused_at) return;
 
@@ -128,9 +117,19 @@ export function useTimer() {
     };
     document.addEventListener("visibilitychange", onVisibility);
 
+    // Jadwalkan pembaruan tepat saat sisa waktu mencapai 0.
+    const endMs = computeEndMs(activeTimer);
+    const delay = Math.max(0, endMs - Date.now());
+    const endTimeoutId = window.setTimeout(() => {
+      tick();
+      // Cadangan beberapa ms setelahnya untuk memastikan state terbaru.
+      window.setTimeout(tick, 50);
+    }, delay);
+
     return () => {
       window.clearTimeout(initId);
       window.clearInterval(interval);
+      window.clearTimeout(endTimeoutId);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [activeTimer]);
@@ -186,7 +185,9 @@ export function useTimer() {
         setLocalKind(nextKind);
       },
     });
-    playGentleChime();
+    playNotificationSound(
+      finishedKind === "focus" ? "focus_done" : "break_done",
+    );
 
     const message =
       finishedKind === "focus"
@@ -215,6 +216,8 @@ export function useTimer() {
     completedLockKeys.clear();
     const now = new Date();
     setNowMs(now.getTime());
+    // Unlock audio di dalam gesture klik agar alarm tetap bisa berbunyi nanti.
+    unlockAudio();
     void requestNotificationPermission();
     upsertTimer.mutate({
       kind,

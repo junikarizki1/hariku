@@ -15,6 +15,7 @@ import {
 import { toast } from "sonner";
 import { calculateHabitStreak, isHabitCompletedOnDate } from "@/lib/streak";
 import { getLocalDateKey } from "@/lib/time";
+import { playNotificationSound, unlockAudio } from "@/lib/sound";
 import { useAreas } from "@/lib/queries/use-areas";
 import {
   useDeleteHabit,
@@ -169,13 +170,15 @@ export default function HabitsPage() {
                     {habit.kind === "check" ? (
                       <Checkbox
                         checked={completed}
-                        onCheckedChange={() =>
+                        onCheckedChange={() => {
+                          unlockAudio();
+                          if (!completed) playNotificationSound("habit_done");
                           upsertLog.mutate({
                             habit_id: habit.id,
                             log_date: selectedDate,
                             value: completed ? 0 : 1,
-                          })
-                        }
+                          });
+                        }}
                         aria-label={`Centang ${habit.name}`}
                       />
                     ) : (
@@ -238,13 +241,21 @@ export default function HabitsPage() {
                           variant="outline"
                           className="h-7 w-7 p-0 min-h-0"
                           aria-label={`Tambah ${habit.name}`}
-                          onClick={() =>
+                          onClick={() => {
+                            unlockAudio();
+                            const nextValue = value + 1;
+                            if (
+                              !completed &&
+                              isHabitCompletedOnDate(habit, nextValue)
+                            ) {
+                              playNotificationSound("habit_done");
+                            }
                             upsertLog.mutate({
                               habit_id: habit.id,
                               log_date: selectedDate,
-                              value: value + 1,
-                            })
-                          }
+                              value: nextValue,
+                            });
+                          }}
                         >
                           <Plus className="h-3.5 w-3.5" />
                         </Button>

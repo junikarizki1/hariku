@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Bell, X } from "lucide-react";
 import { showAppNotification } from "@/lib/notifications";
+import { playNotificationSound } from "@/lib/sound";
 import { useEvents } from "@/lib/queries/use-events";
 import { useHabits } from "@/lib/queries/use-habits";
 import { useTasks } from "@/lib/queries/use-tasks";
@@ -174,6 +175,7 @@ export function InAppReminderBanner() {
         }
       }
       if (added) {
+        playNotificationSound("reminder");
         saveNotifiedKeys(notified);
       }
 
